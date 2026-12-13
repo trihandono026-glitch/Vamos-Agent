@@ -41,13 +41,14 @@ import id.vamos.agent.MuseAccount
  * until the owner approves one, so nothing here claims "connected".
  */
 
-private val Ink = Color(0xFF0D1420)
-private val Panel = Color(0xFF16202F)
-private val PanelEdge = Color(0xFF263449)
+// Light palette matching ruang web / MainActivity.
+private val Ink = Color(0xFF162033)
+private val Panel = Color.White
+private val PanelEdge = Color(0xFFD9E2EF)
 private val Amber = Color(0xFFF5A623)
-private val Paper = Color(0xFFE8EEF6)
-private val Muted = Color(0xFF93A4BB)
-private val Danger = Color(0xFFE5534B)
+private val Paper = Color(0xFF162033)
+private val Muted = Color(0xFF68778D)
+private val Danger = Color(0xFFD64541)
 
 fun vpnStateLabel(state: VpnState): String = when (state) {
     VpnState.NotConfigured -> "belum dikonfigurasi"

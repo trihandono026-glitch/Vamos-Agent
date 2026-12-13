@@ -9,7 +9,15 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.graphics.Bitmap
+import android.net.http.SslError
+import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -36,9 +44,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,12 +97,14 @@ import java.util.concurrent.Executors
  * hold the page instead of silently loading direct.
  */
 
-private val Ink = Color(0xFF0D1420)
-private val Panel = Color(0xFF16202F)
+// Same light palette as the ruang web / MainActivity: one visual source.
+private val Bg = Color(0xFFE9EEF6)
+private val Ink = Color(0xFF162033)
+private val Panel = Color.White
 private val Amber = Color(0xFFF5A623)
-private val Paper = Color(0xFFE8EEF6)
-private val Muted = Color(0xFF93A4BB)
-private val Danger = Color(0xFFE5534B)
+private val Paper = Color(0xFF162033)
+private val Muted = Color(0xFF68778D)
+private val Danger = Color(0xFFD64541)
 
 private const val MUSE_HOME = "https://muse.ai"
 
@@ -310,6 +322,15 @@ abstract class AccountBrowserActivity : ComponentActivity() {
     private var lane: Int = 0
     private var confirmEmergency: Boolean = true
     private var closeReceiver: BroadcastReceiver? = null
+    // True only after THIS process set a proxy override. A fresh browser
+    // process has none, so the first direct load must not wait on a
+    // clearProxyOverride callback that may never arrive (blank page).
+    private var proxyOverrideActive: Boolean = false
+    private var pageLoading: Boolean = false
+    private var pageError: String? = null
+    private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private var fileChooserLauncherHolder:
+        androidx.activity.result.ActivityResultLauncher<Intent>? = null
 
     /**
      * Persist this account's desired settings after every change, so
@@ -407,21 +428,46 @@ abstract class AccountBrowserActivity : ComponentActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
 
+        val fileChooserLauncher = registerForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts
+                .StartActivityForResult()
+        ) { result ->
+            val uris = if (result.resultCode == RESULT_OK) {
+                WebChromeClient.FileChooserParams.parseResult(
+                    result.resultCode, result.data)
+            } else null
+            fileChooserCallback?.onReceiveValue(uris)
+            fileChooserCallback = null
+        }
+        fileChooserLauncherHolder = fileChooserLauncher
+
         setContent {
             MaterialTheme(
-                colorScheme = darkColorScheme(
+                colorScheme = lightColorScheme(
                     primary = Amber,
-                    background = Ink,
+                    background = Bg,
                     surface = Panel,
                     onBackground = Paper,
                     onSurface = Paper,
+                    onPrimary = Ink,
                 )
             ) {
-                Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
+                Surface(modifier = Modifier.fillMaxSize(), color = Bg) {
                     BrowserScreen(initialMode)
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        webView?.onResume()
+    }
+
+    override fun onPause() {
+        CookieManager.getInstance().flush()
+        webView?.onPause()
+        super.onPause()
     }
 
     override fun onDestroy() {
@@ -441,14 +487,73 @@ abstract class AccountBrowserActivity : ComponentActivity() {
     private fun ensureWebView(): WebView {
         webView?.let { return it }
         val view = WebView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            setBackgroundColor(android.graphics.Color.WHITE)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            @Suppress("DEPRECATION")
+            settings.databaseEnabled = true
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
+            settings.javaScriptCanOpenWindowsAutomatically = true
+            settings.setSupportMultipleWindows(true)
+            settings.mediaPlaybackRequiresUserGesture = false
+            settings.loadsImagesAutomatically = true
+            settings.allowContentAccess = true
+            // muse.ai login needs cookies incl. third-party auth cookies.
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            // Drop the "; wv" WebView marker: some sites serve a blank
+            // page to embedded WebViews; present as mobile Chrome.
+            settings.userAgentString = settings.userAgentString
+                .replace("; wv)", ")").replace(" wv", "")
             // Receives this account's quota JSON from QUOTA_SYNC_JS.
             // The bridge re-checks the page host before storing anything.
             addJavascriptInterface(QuotaBridge(), QUOTA_BRIDGE_NAME)
+            webChromeClient = object : WebChromeClient() {
+                override fun onCreateWindow(
+                    view: WebView, isDialog: Boolean, isUserGesture: Boolean,
+                    resultMsg: android.os.Message?,
+                ): Boolean {
+                    // Auth popups navigate this same isolated WebView.
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport
+                        ?: return false
+                    transport.webView = view
+                    resultMsg.sendToTarget()
+                    return true
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView,
+                    filePathCallback: ValueCallback<Array<Uri>>,
+                    fileChooserParams: FileChooserParams,
+                ): Boolean {
+                    fileChooserCallback?.onReceiveValue(null)
+                    fileChooserCallback = filePathCallback
+                    return try {
+                        fileChooserLauncherHolder?.launch(
+                            fileChooserParams.createIntent())
+                        true
+                    } catch (e: Exception) {
+                        fileChooserCallback = null
+                        false
+                    }
+                }
+            }
             webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                    pageLoading = true
+                    if (url != null && url != "about:blank") pageError = null
+                    refreshUi()
+                }
+
                 override fun onPageFinished(view: WebView, url: String?) {
                     super.onPageFinished(view, url)
+                    pageLoading = false
+                    refreshUi()
                     // Read this account's token quota from its own
                     // logged-in muse.ai session, same-origin only.
                     if (control.mayLoadPage && isMuseHost(url)) {
@@ -459,26 +564,69 @@ abstract class AccountBrowserActivity : ComponentActivity() {
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
                     request: WebResourceRequest,
-                ): Boolean = request.url.scheme != "https"
+                ): Boolean {
+                    val scheme = request.url.scheme?.lowercase()
+                    if (scheme == "https" || scheme == "http" ||
+                        scheme == "about" || scheme == "data" || scheme == "blob"
+                    ) return false
+                    // intent:/tel:/mailto: etc. go to the system, never
+                    // silently swallow the navigation into a blank page.
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, request.url))
+                    }
+                    return true
+                }
+
+                override fun onReceivedSslError(
+                    view: WebView, handler: SslErrorHandler, error: SslError,
+                ) {
+                    handler.cancel()
+                    pageLoading = false
+                    pageError = "Koneksi aman gagal (SSL). Periksa jam/tanggal HP, lalu coba lagi."
+                    refreshUi()
+                }
+
+                override fun onRenderProcessGone(
+                    view: WebView, detail: RenderProcessGoneDetail,
+                ): Boolean {
+                    // Renderer died (RAM): recreate instead of black page.
+                    if (webView === view) {
+                        (view.parent as? ViewGroup)?.removeView(view)
+                        view.destroy()
+                        webView = null
+                        profileAttached = false
+                        pageLoaded = false
+                    }
+                    pageLoading = false
+                    pageError = "Halaman berhenti (memori). Ketuk Coba lagi."
+                    refreshUi()
+                    return true
+                }
 
                 override fun onReceivedError(
                     view: WebView,
                     request: WebResourceRequest,
                     error: WebResourceError,
                 ) {
+                    if (!request.isForMainFrame) return
+                    pageLoading = false
                     // Main-frame failure while this account's proxy was
                     // applied: bounded auto-reconnect to the same
                     // configured endpoint, page held meanwhile.
-                    if (request.isForMainFrame) {
-                        val delay = control.onConnectionLost(
-                            "koneksi proxy terputus"
-                        )
-                        if (delay != null) {
-                            holdPage(view)
-                            scheduleReconnect(delay)
-                            refreshUi()
-                        }
+                    val delay = control.onConnectionLost(
+                        "koneksi proxy terputus"
+                    )
+                    if (delay != null) {
+                        holdPage(view)
+                        scheduleReconnect(delay)
+                    } else {
+                        // Direct mode: show the failure + retry instead
+                        // of a silent black page.
+                        pageError = "Halaman gagal dimuat" +
+                            (error.description?.let { " ($it)" } ?: "") +
+                            ". Periksa koneksi, lalu coba lagi."
                     }
+                    refreshUi()
                 }
             }
         }
@@ -527,9 +675,26 @@ abstract class AccountBrowserActivity : ComponentActivity() {
         when (control.state) {
             AccountNetworkState.Normal -> {
                 stopForwarder(emergency = false)
-                clearProxy {
-                    if (control.state == AccountNetworkState.Normal) loadHome(view)
+                if (!proxyOverrideActive) {
+                    // Fresh process: no override exists to clear. Load
+                    // now; waiting for a clear callback here was a
+                    // blank-page path.
+                    loadHome(view)
                     refresh()
+                } else {
+                    var loaded = false
+                    fun loadOnce() {
+                        if (loaded) return
+                        loaded = true
+                        if (control.state == AccountNetworkState.Normal) {
+                            loadHome(view)
+                        }
+                        refresh()
+                    }
+                    clearProxy { loadOnce() }
+                    // Never hang on the callback: direct mode is the
+                    // owner's chosen route, load after a short grace.
+                    mainHandler.postDelayed({ loadOnce() }, 1500)
                 }
             }
             AccountNetworkState.ProxyApplying -> applyProxy { ok, reason ->
@@ -559,8 +724,16 @@ abstract class AccountBrowserActivity : ComponentActivity() {
     }
 
     private fun loadHome(view: WebView) {
-        if (pageLoaded) view.reload() else view.loadUrl(MUSE_HOME)
+        pageError = null
+        pageLoading = true
+        val current = view.url
+        if (pageLoaded && current != null && current != "about:blank") {
+            view.reload()
+        } else {
+            view.loadUrl(MUSE_HOME)
+        }
         pageLoaded = true
+        refreshUi()
     }
 
     private fun holdPage(view: WebView) {
@@ -627,7 +800,12 @@ abstract class AccountBrowserActivity : ComponentActivity() {
         ProxyController.getInstance().setProxyOverride(
             webKitConfig,
             callbackExecutor,
-            Runnable { runOnUiThread { done(true, "") } },
+            Runnable {
+                runOnUiThread {
+                    proxyOverrideActive = true
+                    done(true, "")
+                }
+            },
         )
     }
 
@@ -644,7 +822,12 @@ abstract class AccountBrowserActivity : ComponentActivity() {
         }
         ProxyController.getInstance().clearProxyOverride(
             callbackExecutor,
-            Runnable { runOnUiThread { done() } },
+            Runnable {
+                runOnUiThread {
+                    proxyOverrideActive = false
+                    done()
+                }
+            },
         )
     }
 
@@ -654,13 +837,14 @@ abstract class AccountBrowserActivity : ComponentActivity() {
         val refresh: () -> Unit = { tick++ }
         refreshUi = refresh
 
-        // Apply the initial mode once, before first composition settles.
-        remember {
+        // Apply the initial mode once the screen (and its WebView) is
+        // attached, so the first loadUrl paints instead of going to a
+        // detached view.
+        LaunchedEffect(Unit) {
             if (initialMode != AccountNetworkMode.NORMAL) {
                 control.selectMode(initialMode)
             }
             syncNetwork(refresh)
-            true
         }
 
         BackHandler {
@@ -703,10 +887,38 @@ abstract class AccountBrowserActivity : ComponentActivity() {
                     "Isolasi profil tidak bisa dipastikan di perangkat ini, jadi akun " +
                         "tidak dibuka. Perbarui Android System WebView, lalu coba lagi."
                 )
-                control.mayLoadPage -> AndroidView(
-                    modifier = Modifier.fillMaxSize(),
-                    factory = { ensureWebView() },
-                )
+                control.mayLoadPage -> Box(Modifier.fillMaxSize()) {
+                    AndroidView(
+                        modifier = Modifier.fillMaxSize(),
+                        factory = { ensureWebView() },
+                    )
+                    if (pageLoading) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth()
+                                .align(Alignment.TopCenter),
+                            color = Amber,
+                        )
+                    }
+                    pageError?.let { message ->
+                        Column(
+                            modifier = Modifier.fillMaxSize()
+                                .background(Bg).padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(message, color = Paper)
+                            Spacer(Modifier.height(12.dp))
+                            Button(
+                                onClick = {
+                                    pageError = null
+                                    syncNetwork(refresh)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Amber, contentColor = Ink),
+                            ) { Text("Coba lagi") }
+                        }
+                    }
+                }
                 else -> BlockedMessage(
                     "Halaman ditahan untuk akun ini: ${control.statusLabel()}.\n" +
                         "Akun lain tidak terpengaruh."
@@ -868,7 +1080,7 @@ abstract class AccountBrowserActivity : ComponentActivity() {
                 syncNetwork(refresh)
             },
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (selected) Amber else Panel,
+                containerColor = if (selected) Amber else Bg,
                 contentColor = if (selected) Ink else Paper,
             ),
         ) { Text(label, fontSize = 13.sp) }
@@ -877,7 +1089,7 @@ abstract class AccountBrowserActivity : ComponentActivity() {
     @Composable
     private fun BlockedMessage(text: String) {
         Box(
-            modifier = Modifier.fillMaxSize().padding(24.dp),
+            modifier = Modifier.fillMaxSize().background(Bg).padding(24.dp),
             contentAlignment = Alignment.Center,
         ) {
             Text(text, color = Paper)
