@@ -13,9 +13,9 @@
  * IndexedDB sendiri hanya ada di browser; di Node dipakai Memory adapter.
  */
 (function (global) {
-  const SCHEMA_VERSION = 2;
+  const SCHEMA_VERSION = 3;
   const DB_NAME = "vamos-agent";
-  const DB_VERSION = 2; // naikkan + tambah langkah migrasi bila skema berubah
+  const DB_VERSION = 3; // naikkan + tambah langkah migrasi bila skema berubah
   const STORE = "kv";
   const STATE_KEY = "state";
   const LEGACY_KEY = "vamos-agent-v1";
@@ -33,7 +33,7 @@
       app: "vamos-agent", schemaVersion: SCHEMA_VERSION,
       channel: "Vamos Agent", messages: [], network: null,
       runs: [], tasks: [], responses: [], evidence: [], decisions: [], events: [],
-      accounts: [], broadcasts: [], gm: null,
+      accounts: [], broadcasts: [], assignments: [], relayValidated: [], relayRejected: [], gm: null,
       meta: { createdAt: new Date().toISOString(), migratedFrom: null },
     };
   }
@@ -90,6 +90,8 @@
     checkCollection(errors, data, "events", (e) => e.id);
     checkCollection(errors, data, "accounts", (a) => a.id);
     checkCollection(errors, data, "broadcasts", (b) => b.id);
+    checkCollection(errors, data, "assignments", (a) => a.id);
+    checkCollection(errors, data, "relayValidated", (v) => v.taskId);
     if (data.gm !== undefined && data.gm !== null && !isObj(data.gm))
       errors.push("gm harus objek atau null");
     if (Array.isArray(data.accounts)) data.accounts.forEach((a, i) => {
@@ -122,13 +124,54 @@
       if (isObj(e) && !EVIDENCE_TYPES.includes(e.type))
         errors.push("evidence[" + i + "].type tidak dikenal: " + e.type);
     });
+    // P6: kredensial tidak pernah boleh ikut snapshot/impor.
+    (function scan(value, path) {
+      if (Array.isArray(value)) value.forEach((v, i) => scan(v, path + "[" + i + "]"));
+      else if (isObj(value)) for (const [k, v] of Object.entries(value)) {
+        if (/^(password|passwd|cookie|cookies|token|accessToken|refreshToken|sessionToken|apiKey|secret|authorization|credential|credentials)$/i.test(k))
+          errors.push("kredensial dilarang di data: " + path + "." + k);
+        scan(v, path + "." + k);
+      }
+    })(data, "state");
+    // P6.2 relasi assignment<->run<->task<->respons harus utuh.
+    const runIds = new Set((Array.isArray(data.runs) ? data.runs : []).map((r) => r && r.id));
+    const taskById = new Map((Array.isArray(data.tasks) ? data.tasks : [])
+      .filter(isObj).map((t) => [t.id, t]));
+    if (Array.isArray(data.tasks)) data.tasks.forEach((t, i) => {
+      if (isObj(t) && !runIds.has(t.runId))
+        errors.push("tasks[" + i + "].runId tidak ditemukan: " + t.runId);
+    });
+    if (Array.isArray(data.assignments)) data.assignments.forEach((a, i) => {
+      if (!isObj(a)) return;
+      if (!["A", "B", "C", "D"].includes(a.accountId))
+        errors.push("assignments[" + i + "].accountId tidak dikenal: " + a.accountId);
+      if (!runIds.has(a.runId)) errors.push("assignments[" + i + "].runId tidak ditemukan");
+      const task = taskById.get(a.taskId);
+      if (!task) errors.push("assignments[" + i + "].taskId tidak ditemukan");
+      else {
+        if (task.runId !== a.runId) errors.push("assignments[" + i + "] task bukan milik run-nya");
+        if (task.participantId !== a.participantId)
+          errors.push("assignments[" + i + "].participantId tidak cocok dengan tugas");
+      }
+      if (a.participantId !== "account-" + a.accountId)
+        errors.push("assignments[" + i + "].participantId bukan akun " + a.accountId);
+    });
+    if (Array.isArray(data.relayValidated)) data.relayValidated.forEach((v, i) => {
+      if (!isObj(v)) return;
+      const task = taskById.get(v.taskId);
+      if (!task) errors.push("relayValidated[" + i + "].taskId tidak ditemukan");
+      else if (task.status !== "received")
+        errors.push("relayValidated[" + i + "] tugas belum received");
+    });
+    if (data.relayRejected !== undefined && !Array.isArray(data.relayRejected))
+      errors.push("relayRejected harus array");
     if (errors.length) return { ok: false, errors, state: null };
     const s = emptyState();
     s.channel = data.channel || s.channel;
     s.messages = clone(data.messages);
     s.network = data.network ? clone(data.network) : null;
     for (const f of ["runs", "tasks", "responses", "evidence", "decisions", "events",
-                     "accounts", "broadcasts"])
+                     "accounts", "broadcasts", "assignments", "relayValidated", "relayRejected"])
       s[f] = Array.isArray(data[f]) ? clone(data[f]) : [];
     s.gm = isObj(data.gm) ? clone(data.gm) : null;
     if (isObj(data.meta)) s.meta = Object.assign(s.meta, clone(data.meta));
@@ -191,7 +234,7 @@
     }
   }
 
-  /* Adapter IndexedDB utama (browser). Satu object store "kv";
+  /* Adapter IndexedDB utama (browser, skema v3 P6). Satu object store "kv";
      state utuh di kunci "state", versi skema di DB_VERSION + schemaVersion. */
   class IndexedDBStorageAdapter {
     constructor(idb) { this.kind = "indexedDB"; this.idb = idb; this._db = null; }

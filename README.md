@@ -14,8 +14,8 @@ Keputusan strategis wajib cross-check: analisis ChatGPT dan Gemini independen, l
 
 ## Struktur repo
 - `docs/` — ARCHITECTURE, API-CONTRACT, SECURITY, ANDROID-ROADMAP
-- `frontend/` — frontend statis mandiri P3.1+P3.2 (index.html + styles.css + storage.js + core.js + app.js vanilla; IndexedDB + migrasi localStorage aman; port browser logika P1/P2; ekspor/impor JSON tervalidasi)
-- `docs/HOSTING-CLOUDFLARE-PAGES.md` — target hosting Cloudflare Pages Free, repo tetap private; website hasil deploy tidak otomatis private; belum ter-deploy
+- `frontend/` — frontend statis mandiri (index.html + styles.css + storage.js + core.js + app.js vanilla; IndexedDB skema v3 + migrasi localStorage aman; port browser P1/P2/P5; Panel GM P6.2 satu sumber state; ekspor/impor JSON tervalidasi relasi+kredensial)
+- Hosting: repo **public** atas keputusan Awang, GitHub Pages live di https://trihandono026-glitch.github.io/Vamos-Agent/frontend/ (statis, folder `frontend/`); `docs/HOSTING-CLOUDFLARE-PAGES.md` tersimpan sebagai cadangan bila repo di-private lagi
 - `docs/RUNTIME-DECOUPLING-AUDIT.md` — audit ketergantungan runtime Muse + risiko migrasi (P3)
 - `docs/GITHUB-PAGES-WORKFLOW.md` — workflow GitHub Pages sebagai alternatif saja, bukan blocker (push folder workflow ditolak integrasi 403; repo private mungkin butuh plan)
 - `backend/` — disiapkan untuk API/orchestration/adapter provider (belum dibangun)
@@ -26,14 +26,15 @@ Keputusan strategis wajib cross-check: analisis ChatGPT dan Gemini independen, l
 - `server/dispatch/` + `shared/types/dispatch.ts` — P5 GM Task Dispatch & Relay Workflow: assignment GM per akun (tujuan/instruksi/output/kriteria), antrean accountId+taskId+runId, relay inbox tervalidasi (akun salah/duplikat/terlambat/dibatalkan ditangani, satu akun gagal tidak menghentikan lain), laporan gabungan mempertahankan perbedaan pendapat
 - `server/decisions/` — Decision Engine TACP P2: builder deterministik dari evidence, validator, store + ekspor/impor JSON
 - `shared/types/evidence.ts`, `shared/types/decision.ts` — Evidence dan status persetujuan manusia
-- `tests/` — unit test P1/P2/P4.1/P5 + 10 integration test frontend (alur diskusi→relay→keputusan, migrasi, corrupt/invalid/duplicate, model 4 akun A/B/C/D + broadcast GM)
+- `server/dispatch/persistence.ts` + `shared/types/persistence.ts` — P6.1 snapshot orkestrasi persisten: ekspor/impor tervalidasi relasi, pemulihan antrean setelah reload, pembatalan tidak menghapus riwayat, tanpa kredensial
+- `tests/` — 47 test: unit P1/P2/P4.1/P5/P6.1 + integrasi frontend P3/P6.2 (diskusi→relay→keputusan, Panel GM→assignment→inbox→laporan, migrasi, corrupt/invalid/duplicate)
 - `android/` — disiapkan untuk APK tahap berikutnya
 - `.env.example` — contoh nama variabel konfigurasi, tanpa token asli
 
 ## Status jujur (13 Desember 2026)
 - UI web Vamos Agent berjalan di runtime Muse sebagai Space `muse-ai-war-room` (header: Vamos Agent), bukan dari repo ini.
 - Data pesan diskusi, keputusan TACP, status project, dan pengaturan tersimpan di runtime Muse.
-- Kode UI Space runtime tidak diekspor ke repo ini; frontend statis mandiri hasil implementasi ulang (bukan ekspor Space). P3.1+P3.2: frontend terhubung ke port browser logika P1/P2 (`frontend/core.js`, bukan impor langsung modul TS server) dengan penyimpanan IndexedDB (`frontend/storage.js`); 24 test lulus lokal (14 unit + 10 integrasi); tab Akun & GM: 4 kartu akun A/B/C/D, tugas ditentukan Awang, broadcast GM antre relay manual, Awang off GM handle. Backend yang berjalan untuk UI Space masih runtime Muse; migrasi data runtime ke frontend belum terjadi. Target hosting Cloudflare Pages Free, belum ter-deploy.
+- Kode UI Space runtime tidak diekspor ke repo ini; frontend statis mandiri hasil implementasi ulang (bukan ekspor Space), live di GitHub Pages (statis: tanpa backend, tanpa sinkronisasi antar-perangkat, data IndexedDB per browser). P6.2: Panel GM membuat assignment lewat `GmDispatchLayer` (port browser P5 di `frontend/core.js`, bukan impor langsung modul TS) ke state orkestrasi yang sama dengan diskusi — tidak ada state broadcast UI kedua; relay inbox validator P5 dan laporan gabungan dari state itu. 47 test lulus lokal. Migrasi data runtime Muse ke frontend belum terjadi.
 - Panel VPN/proxy menyimpan konfigurasi, tetapi tunnel belum aktif/terverifikasi; halaman web tidak menjalankan VPN sungguhan.
 - Relay ke ChatGPT dan Gemini dilakukan Muse lewat browser, bukan lewat API. Tidak ada API key provider yang tersambung.
 - Format web dulu, APK menyusul bila terbukti kepakai.

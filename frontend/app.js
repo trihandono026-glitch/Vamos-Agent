@@ -46,7 +46,7 @@ const defaultNetwork = () => ({ region: "Indonesia", protocol: "WireGuard", prof
 
 const storage = VamosStorage.createBrowserStorage(window);
 let state = null;
-let orch = null, relay = null, store = null;
+let orch = null, relay = null, store = null, gmLayer = null;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -57,6 +57,7 @@ function setupOrchestrator() {
   const providers = new Map(TEAM.map(([id]) => [id, "manual-relay"]));
   orch = new VamosCore.DiscussionOrchestrator(store,
     new Map([["manual-relay", relay]]), providers);
+  gmLayer = new VamosCore.GmDispatchLayer(state, relay); // state yang sama
 }
 
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
@@ -101,12 +102,12 @@ const ACCOUNT_STATUS_LABEL = { belum_ditentukan: "belum ditentukan Awang",
 function renderAccounts() {
   VamosCore.ensureAccounts(state);
   const gm = state.gm;
-  const queued = state.broadcasts.filter((b) => b.status === "antre_relay_gm").length;
+  const queued = gmLayer.queue().filter((q) => q.status === "pending_relay").length;
   $("#gm-panel").innerHTML = `
     <h2>Panel GM — Muse GM</h2>
     <p>${esc(gm.note)}</p>
     <p><span class="tag ${gm.awangOnline ? "teal" : "gold"}">${gm.awangOnline ? "Awang online" : "Awang off · GM handle semua"}</span>
-    <span class="tag gold">${queued} broadcast antre relay</span>
+    <span class="tag gold">${queued} tugas antre relay GM</span>
     <span class="tag">relay manual · bukan real-time</span></p>
     <div class="row"><button type="button" id="gm-toggle">${gm.awangOnline ? "Awang off — GM handle" : "Awang kembali online"}</button></div>`;
   $("#gm-toggle").addEventListener("click", async () => {
@@ -120,7 +121,7 @@ function renderAccounts() {
     return `<div class="card">
       <div class="person"><div class="avatar" style="background:${esc(a.color || "#2dd4bf")}">${esc(a.label)}</div>
       <div><h3>${esc(a.name)}</h3><p>Status tugas: ${esc(ACCOUNT_STATUS_LABEL[a.status] || a.status)}</p>
-      <span class="tag gold">${q} broadcast antre</span></div></div>
+      <span class="tag gold">${q} tugas antre</span></div></div>
       <form class="compose account-form" data-account="${esc(a.id)}">
         <label>Tugas dari Awang<textarea name="task" rows="2"
           placeholder="Belum ditentukan — Awang yang menentukan tugas akun ${esc(a.label)}">${esc(a.task)}</textarea></label>
@@ -138,32 +139,76 @@ function renderAccounts() {
         f.elements.task.value, f.elements.status.value);
       await save(); renderAccounts();
     }));
-  $("#broadcast-queue").innerHTML = state.broadcasts.length
-    ? [...state.broadcasts].reverse().map((b) => `<div class="card">
-        <h3>Ke ${esc(b.accountIds.map((id) => "Akun " + id.slice(-1).toUpperCase()).join(", "))}</h3>
-        <p>${esc(b.message)}</p>
-        <label>Status broadcast<select class="broadcast-status" data-id="${esc(b.id)}">
-          ${VamosCore.BROADCAST_STATUSES.map((v) =>
-            `<option value="${v}"${v === b.status ? " selected" : ""}>${v}</option>`).join("")}
-        </select></label>
-        <span class="tag gold">${esc(b.status)} · relay manual GM</span></div>`).join("")
-    : `<p class="note">Belum ada broadcast. Awang tentukan tugas, GM broadcast dari sini.</p>`;
-  document.querySelectorAll(".broadcast-status").forEach((sel) =>
-    sel.addEventListener("change", async () => {
-      VamosCore.setBroadcastStatus(state, sel.dataset.id, sel.value);
-      await save(); renderAccounts();
+  const queue = gmLayer.queue();
+  $("#broadcast-queue").innerHTML = queue.length
+    ? [...queue].reverse().map((q) => {
+        const a = state.assignments.find((x) => x.id === q.assignmentId);
+        return `<div class="card">
+        <h3>Akun ${esc(q.accountId)} · ${esc(a.objective)}</h3>
+        <p>${esc(a.instruction)}</p>
+        <p class="note">Output: ${esc(a.expectedOutput)} · Kriteria: ${esc(a.completionCriteria.join("; "))}</p>
+        <span class="tag gold">${esc(q.stage)} · ${esc(q.status)} · relay manual GM</span>
+        <span class="tag">task ${esc(q.taskId)} · run ${esc(q.runId)}</span>
+        ${["pending_relay", "dispatched"].includes(q.status)
+          ? `<div class="row"><button type="button" class="gm-cancel" data-task="${esc(q.taskId)}">Batalkan tugas</button></div>` : ""}
+        </div>`; }).join("")
+    : `<p class="note">Belum ada tugas GM. Awang tentukan tugas, GM buat assignment dari form di atas.</p>`;
+  document.querySelectorAll(".gm-cancel").forEach((b) =>
+    b.addEventListener("click", async () => {
+      await gmLayer.cancelTask(b.dataset.task); // riwayat tidak dihapus
+      await save(); renderAccounts(); renderChannels(); renderQueue();
     }));
+  const open = queue.filter((q) => q.status === "dispatched");
+  $("#gm-inbox-task").innerHTML = open.map((q) =>
+    `<option value="${esc(q.taskId)}">Akun ${esc(q.accountId)} · ${esc(q.stage)} · ${esc(q.taskId)}</option>`).join("");
+  const report = gmLayer.gmReport();
+  $("#gm-report").innerHTML = report.reports.length ? report.reports.map((r) => `
+    <div class="card"><h3>${esc(r.objective)}</h3>
+    <p><span class="tag teal">${esc(r.runStatus)}</span>
+    <span class="tag">${r.validatedCount} validated · ${r.pendingCount} pending · ${r.failedCount} gagal/batal</span></p>
+    ${r.accounts.map((a) => `<p class="note">Akun ${esc(a.accountId)} · ${esc(a.stage)}${a.position ? " · posisi: " + esc(a.position) : ""}${a.response ? " · " + esc(a.response) : ""}${a.error ? " · " + esc(a.error) : ""}</p>`).join("")}
+    ${r.disagreements.length ? `<p>Sanggahan/perbedaan: ${esc(r.disagreements.join("; "))}</p>` : ""}
+    ${r.rejectedResponses.length ? `<p class="note">${r.rejectedResponses.length} respons ditolak/terlambat dicatat untuk audit.</p>` : ""}
+    </div>`).join("")
+    : `<p class="note">Belum ada laporan gabungan GM.</p>`;
 }
+$("#gm-dispatch-btn").addEventListener("click", async () => {
+  const queue = await gmLayer.dispatchQueue();
+  await save(); renderAccounts(); renderChannels(); renderQueue();
+  $("#gm-dispatch-status").textContent = queue.filter((q) => q.status === "dispatched").length +
+    " tugas diteruskan ke antrean relay manual GM (bukan terkirim otomatis).";
+});
+$("#gm-inbox-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const result = await gmLayer.submitResponse({
+    taskId: $("#gm-inbox-task").value, accountId: $("#gm-inbox-account").value,
+    body: $("#gm-inbox-body").value, position: $("#gm-inbox-position").value.trim() || undefined,
+    disagreement: $("#gm-inbox-disagreement").value.trim() || undefined });
+  if (result.outcome === "validated") {
+    const task = state.tasks.find((t) => t.id === result.taskId);
+    VamosCore.saveResponseMessage(state, task,
+      { body: $("#gm-inbox-body").value, kind: "analysis",
+        receivedAt: new Date().toISOString() }, "Akun " + result.accountId);
+    $("#gm-inbox-body").value = ""; $("#gm-inbox-position").value = "";
+    $("#gm-inbox-disagreement").value = "";
+  }
+  await save(); renderAccounts(); renderChannels(); renderMessages(); renderQueue();
+  $("#gm-inbox-status").textContent = result.outcome + ": " + result.detail;
+});
 $("#broadcast-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   try {
     const b = VamosCore.createBroadcast(state, {
       target: $("#broadcast-target").value,
-      message: $("#broadcast-message").value });
+      objective: $("#broadcast-objective").value,
+      message: $("#broadcast-message").value,
+      expectedOutput: $("#broadcast-output").value,
+      completionCriteria: $("#broadcast-criteria").value.split(",")
+        .map((x) => x.trim()).filter(Boolean) });
     $("#broadcast-message").value = "";
     await save(); renderAccounts(); renderMessages();
-    $("#broadcast-status").textContent = "Broadcast ke " + b.accountIds.length +
-      " akun masuk antrean relay GM (manual, bukan terkirim otomatis).";
+    $("#broadcast-status").textContent = "Tugas GM ke " + b.accountIds.length +
+      " akun dibuat lewat orchestration layer, antre relay manual (bukan terkirim otomatis).";
   } catch (err) { $("#broadcast-status").textContent = "Ditolak: " + err.message; }
 });
 

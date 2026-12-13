@@ -46,7 +46,7 @@ Keputusan TACP dibangun deterministik dari evidence (support/objection/assumptio
 - `frontend/core.js` — **port browser** logika P1/P2 (policy, state machine, ManualRelayAdapter, DiscussionOrchestrator, evidence/decision builder+validator) dari modul TS server, bukan impor langsung. Store orkestrasi menulis ke koleksi state frontend (runs/tasks/responses/events) sehingga ikut tersimpan IndexedDB dan ekspor JSON.
 - `frontend/app.js` terhubung: instruksi → run + tugas pending_relay/dispatched; balasan manual tervalidasi → pesan; evidence → keputusan pending_human.
 - Test: 14 unit P1/P2 dipertahankan + 9 integration test alur penuh dan kasus negatif (corrupt JSON, invalid import, duplicate record, migrasi) = 23 lulus lokal.
-- Target hosting **Cloudflare Pages Free** dengan repo tetap private (`docs/HOSTING-CLOUDFLARE-PAGES.md`); website hasil deploy tidak otomatis private; **belum ter-deploy**. Workflow GitHub Pages hanya alternatif, bukan blocker.
+- Hosting saat itu direncanakan Cloudflare Pages Free repo private; **diubah keputusan Awang 13 Des 2026**: repo public, GitHub Pages live di https://trihandono026-glitch.github.io/Vamos-Agent/frontend/ (statis). Cloudflare tersimpan sebagai cadangan.
 - Belum berfungsi: migrasi data runtime Muse (Space) ke frontend, relay otomatis/API, sinkronisasi antar-perangkat, tunnel VPN/proxy terverifikasi.
 
 ## Model kerja GM proaktif + fase P4-P8 (13 Desember 2026)
@@ -70,3 +70,11 @@ Kalau Vamos Agent terbukti okey, rencananya dijual. Aturan jujur: validasi pasar
 - Laporan gabungan GM mempertahankan perbedaan pendapat: posisi tiap akun apa adanya, sanggahan eksplisit dikumpulkan, posisi berbeda ditandai; kegagalan/pending tampil, tidak diratakan.
 - `tests/unit/dispatch.test.ts` — 7 acceptance test P5.
 - Jujur: relay masih manual lewat GM/browser, bukan API/real-time; modul server belum terhubung UI Space/frontend statis.
+
+## P6.1 Persistent Orchestration + P6.2 GM Control Center (13 Desember 2026)
+- `shared/types/persistence.ts` + `server/dispatch/persistence.ts` — snapshot assignment/task/run/status dispatch: ekspor/impor JSON tervalidasi penuh (relasi assignment↔run↔task↔registry↔respons↔event, idempotencyKey unik, kredensial ditolak rekursif). Impor atomik: validasi dulu, gagal = state berjalan utuh.
+- `GmTaskDispatch.snapshot()/exportJSON()/restore()/importJSON()` — pemulihan antrean setelah reload dengan identitas utuh: queued bisa didispatch, dispatched bisa dijawab validator P5, cancelled tetap cancelled beserta riwayat event/rejected (pembatalan tidak menghapus riwayat).
+- `frontend/core.js` `GmDispatchLayer` — port browser P5 di atas **satu sumber state** yang sama dengan orkestrasi diskusi (runs/tasks/responses/events + assignments/relayValidated/relayRejected). Panel GM membuat tugas (tujuan/instruksi/output/kriteria) lewat layer ini; broadcast UI lama dimigrasi sekali ke assignment lalu koleksinya dikosongkan — tidak ada state UI kedua. Relay inbox validator P5 + laporan gabungan konsisten dari state itu.
+- `frontend/storage.js` skema v3: validasi relasi assignment/run/task + penolakan kredensial pada simpan/impor; IndexedDB per browser.
+- Jujur GitHub Pages: hosting **statis** dari repo public — tanpa backend, tanpa database bersama, tanpa sinkronisasi antar-perangkat, tanpa real-time/API; data hanya di IndexedDB browser masing-masing (ekspor JSON untuk pindah), relay tetap manual GM via browser, sesi akun Muse lain tidak tertampung, tunnel VPN/proxy belum aktif/terverifikasi. Siapa pun bisa membuka URL dan membaca kode repo public; jangan taruh data pribadi/kredensial di repo.
+- Test: `tests/unit/persistence.test.ts` (3) + `tests/integration/gm-control.test.js` (4); total 47 test lulus lokal.

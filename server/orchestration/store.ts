@@ -23,6 +23,15 @@ export interface OrchestrationStore {
   listResponsesByRun(runId: string): Promise<ProviderResponse[]>;
   appendEvent(event: OrchestrationEvent): Promise<void>;
   listEventsByRun(runId: string): Promise<OrchestrationEvent[]>;
+  /** P6.1 snapshot persisten: enumerasi + ganti atomik setelah validasi. */
+  listRuns(): Promise<DiscussionRun[]>;
+  listTasks(): Promise<RelayTask[]>;
+  listResponses(): Promise<ProviderResponse[]>;
+  listEvents(): Promise<OrchestrationEvent[]>;
+  replaceAll(data: {
+    runs: DiscussionRun[]; tasks: RelayTask[];
+    responses: ProviderResponse[]; events: OrchestrationEvent[];
+  }): Promise<void>;
 }
 
 /** Implementasi in-memory untuk test dan pengembangan lokal. */
@@ -33,16 +42,16 @@ export class InMemoryOrchestrationStore implements OrchestrationStore {
   private events: OrchestrationEvent[] = [];
 
   async saveRun(run: DiscussionRun): Promise<void> {
-    this.runs.set(run.id, { ...run });
+    this.runs.set(run.id, structuredClone(run));
   }
   async getRun(runId: string): Promise<DiscussionRun | null> {
-    return this.runs.get(runId) ?? null;
+    const r=this.runs.get(runId); return r?structuredClone(r):null;
   }
   async saveTask(task: RelayTask): Promise<void> {
-    this.tasks.set(task.id, { ...task });
+    this.tasks.set(task.id, structuredClone(task));
   }
   async getTask(taskId: string): Promise<RelayTask | null> {
-    return this.tasks.get(taskId) ?? null;
+    const t=this.tasks.get(taskId); return t?structuredClone(t):null;
   }
   async getTaskByIdempotencyKey(key: string): Promise<RelayTask | null> {
     for (const task of this.tasks.values())
@@ -66,5 +75,19 @@ export class InMemoryOrchestrationStore implements OrchestrationStore {
   }
   async listEventsByRun(runId: string): Promise<OrchestrationEvent[]> {
     return this.events.filter((e) => e.runId === runId);
+  }
+  async listRuns(): Promise<DiscussionRun[]> { return structuredClone([...this.runs.values()]); }
+  async listTasks(): Promise<RelayTask[]> { return structuredClone([...this.tasks.values()]); }
+  async listResponses(): Promise<ProviderResponse[]> { return structuredClone(this.responses); }
+  async listEvents(): Promise<OrchestrationEvent[]> { return structuredClone(this.events); }
+  async replaceAll(data: {
+    runs: DiscussionRun[]; tasks: RelayTask[];
+    responses: ProviderResponse[]; events: OrchestrationEvent[];
+  }): Promise<void> {
+    const copy = structuredClone(data);
+    this.runs = new Map(copy.runs.map((r) => [r.id, r]));
+    this.tasks = new Map(copy.tasks.map((t) => [t.id, t]));
+    this.responses = copy.responses;
+    this.events = copy.events;
   }
 }

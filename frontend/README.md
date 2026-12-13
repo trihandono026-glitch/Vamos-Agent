@@ -3,8 +3,8 @@
 Frontend statis tanpa build dan tanpa layanan berbayar:
 `index.html` + `styles.css` + `storage.js` + `core.js` + `app.js` (vanilla).
 Buka `index.html` langsung di browser, atau sajikan folder ini dengan
-hosting statis gratis (target: Cloudflare Pages Free, lihat
-`docs/HOSTING-CLOUDFLARE-PAGES.md`; belum ter-deploy).
+hosting statis gratis. Live di GitHub Pages (repo public, keputusan Awang):
+https://trihandono026-glitch.github.io/Vamos-Agent/frontend/
 
 ## Isi
 
@@ -36,17 +36,21 @@ hosting statis gratis (target: Cloudflare Pages Free, lihat
 - `core.js` adalah **port browser** logika P1/P2 dari modul TS server,
   bukan impor langsung; aturan disamakan dan dijaga integration test
   (`tests/integration/frontend-flow.test.js`).
-- Target hosting Cloudflare Pages Free dengan repo tetap private; website
-  hasil deploy tidak otomatis private dan belum ter-deploy. Workflow
-  GitHub Pages (`docs/GITHUB-PAGES-WORKFLOW.md`) hanya alternatif, bukan
-  blocker. Lihat `docs/HOSTING-CLOUDFLARE-PAGES.md` dan
-  `docs/RUNTIME-DECOUPLING-AUDIT.md`.
+- GitHub Pages itu statis: tanpa backend/database bersama/sinkronisasi
+  antar-perangkat/real-time; data IndexedDB hanya di browser ini.
+  Cloudflare Pages (`docs/HOSTING-CLOUDFLARE-PAGES.md`) cadangan bila
+  repo di-private lagi. Lihat `docs/RUNTIME-DECOUPLING-AUDIT.md`.
 
 ## Model 4 akun A/B/C/D + GM (13 Des 2026)
 
-Tab **Akun & GM**: kartu Muse Account A/B/C/D dengan tugas yang diedit
-Awang (akun tidak tahu tugasnya dari awal — Awang yang menentukan),
-status tugas per akun, broadcast GM per akun/semua masuk antrean relay
-manual GM, dan panel GM (Awang off → GM handle antrean). Sesi akun Muse
-lain tidak tertampung di web ini; broadcast bukan terkirim otomatis.
-Akun/broadcast/GM ikut tersimpan IndexedDB dan ekspor/impor JSON.
+Tab **Akun & GM** (P6.2 GM Control Center): kartu Muse Account A/B/C/D
+dengan tugas yang diedit Awang (akun tidak tahu tugasnya dari awal —
+Awang yang menentukan), form tugas GM (tujuan/instruksi/output/kriteria)
+yang membuat assignment lewat `GmDispatchLayer` (port browser P5) ke
+state orkestrasi yang sama dengan diskusi — bukan state broadcast UI
+kedua (broadcast lama dimigrasi ke assignment). Antrean assignment/task/
+run, tombol teruskan relay, batalkan tugas (riwayat tetap), relay inbox
+validator P5, dan laporan gabungan GM dari state itu. Sesi akun Muse
+lain tidak tertampung di web statis ini; relay manual, bukan terkirim
+otomatis/real-time. Semua ikut IndexedDB skema v3 + ekspor/impor JSON
+tervalidasi relasi dan tanpa kredensial.

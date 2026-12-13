@@ -324,11 +324,13 @@
   }
 
 
-  /* --- Model final Awang: 4 akun Muse A/B/C/D ---
-   * Awang menentukan tugas tiap akun (bukan akun yang tahu dari awal),
-   * Muse GM broadcast tugas ke akun tujuan/semua, Awang off GM tetap
-   * handle antrean. Jujur: sesi akun lain tidak tertampung di web ini;
-   * broadcast masuk antrean relay manual GM, bukan terkirim otomatis. */
+  /* --- P6.2 GM Control Center: port browser P5 dispatch ---
+   * SATU sumber state: Panel GM membuat tugas lewat layer ini ke koleksi
+   * yang sama dengan orkestrasi diskusi (runs/tasks/responses/events)
+   * + assignments/relayValidated/relayRejected. Tidak ada state broadcast
+   * UI kedua: broadcast lama dimigrasi sekali ke assignment/task, lalu
+   * koleksi broadcasts dikosongkan. Relay manual GM, bukan API/real-time;
+   * sesi akun lain tidak tertampung di web statis ini. */
   const ACCOUNT_DEFS = [
     ["akun-a", "A", "Muse Account A", "#d4af5f"],
     ["akun-b", "B", "Muse Account B", "#2dd4bf"],
@@ -336,7 +338,9 @@
     ["akun-d", "D", "Muse Account D", "#c4b5fd"],
   ];
   const ACCOUNT_STATUSES = ["belum_ditentukan", "antre_broadcast", "berjalan", "menunggu_awang", "selesai"];
-  const BROADCAST_STATUSES = ["antre_relay_gm", "diteruskan", "selesai"];
+  const BROADCAST_STATUSES = ["antre_relay_gm", "diteruskan", "selesai"]; // label turunan status tugas
+  const labelOf = (accountId) => accountId.slice(-1).toUpperCase();
+  const participantIdFor = (label) => "account-" + label;
   function defaultAccounts() {
     return ACCOUNT_DEFS.map(([id, label, name, color]) => ({
       id, label, name, color, task: "", status: "belum_ditentukan", updatedAt: nowISO(),
@@ -347,15 +351,48 @@
       note: "Awang menentukan tugas A/B/C/D; GM broadcast dan handle antrean saat Awang off.",
       updatedAt: nowISO() };
   }
-  /* Lengkapi state lama: 4 kartu akun + panel GM selalu ada, data lama utuh. */
   function ensureAccounts(state) {
     if (!Array.isArray(state.accounts)) state.accounts = [];
     for (const def of defaultAccounts())
       if (!state.accounts.some((a) => a.id === def.id)) state.accounts.push(def);
     state.accounts.sort((a, b) => a.label.localeCompare(b.label));
     if (!Array.isArray(state.broadcasts)) state.broadcasts = [];
+    if (!Array.isArray(state.assignments)) state.assignments = [];
+    if (!Array.isArray(state.relayValidated)) state.relayValidated = [];
+    if (!Array.isArray(state.relayRejected)) state.relayRejected = [];
     if (!state.gm || typeof state.gm !== "object") state.gm = defaultGm();
+    migrateLegacyBroadcasts(state);
     return state;
+  }
+  /* Broadcast UI lama -> assignment/task orkestrasi (sekali, idempoten
+     via clientRequestId legacy:<id>). "selesai" lama tanpa respons
+     tervalidasi TIDAK diklaim received: jadi cancelled + catatan jujur,
+     pesan riwayatnya tetap ada. */
+  function migrateLegacyBroadcasts(state) {
+    if (!state.broadcasts.length) return;
+    const legacy = state.broadcasts;
+    state.broadcasts = [];
+    for (const b of legacy) {
+      if (state.assignments.some((a) => a.clientRequestId === "legacy:" + b.id)) continue;
+      const labels = (b.accountIds || []).map(labelOf);
+      const { run, assignments } = assignGmSync(state, {
+        clientRequestId: "legacy:" + b.id, objective: b.message,
+        instruction: b.message, expectedOutput: "Respons akun ke GM",
+        completionCriteria: ["Respons tervalidasi relay inbox"],
+        accounts: labels.map((accountId) => ({ accountId })),
+      }, false);
+      for (const a of assignments) {
+        const task = state.tasks.find((t) => t.id === a.taskId);
+        if (b.status === "diteruskan") {
+          task.status = "dispatched"; task.dispatchedAt = b.updatedAt || b.createdAt;
+          task.attempts = 1;
+        } else if (b.status === "selesai") {
+          task.status = "cancelled";
+          task.error = "Legacy broadcast ditandai selesai di UI lama tanpa respons tervalidasi";
+        }
+      }
+      refreshGmRun(state, run.id);
+    }
   }
   function setAccountTask(state, accountId, task, status) {
     ensureAccounts(state);
@@ -368,47 +405,299 @@
     acc.updatedAt = nowISO();
     return clone(acc);
   }
-  /* Broadcast GM: target "semua" atau satu akun; masuk antrean relay GM. */
+  function gmEvent(state, runId, type, taskId, participantId, detail) {
+    state.events.push({ id: nextId("evt"), type, runId, taskId, participantId, detail, at: nowISO() });
+  }
+  function refreshGmRun(state, runId) {
+    const run = state.runs.find((r) => r.id === runId);
+    if (!run || run.status === "cancelled") return;
+    const tasks = state.tasks.filter((t) => t.runId === runId);
+    let status;
+    if (tasks.length && tasks.every((t) => ["received", "failed", "cancelled"].includes(t.status))) {
+      const received = tasks.filter((t) => t.status === "received").length;
+      status = received === 0 ? "failed" : received < tasks.length ? "partial" : "completed";
+    } else if (tasks.some((t) => t.status === "pending_relay")) status = "waiting_for_relay";
+    else status = "running";
+    if (status !== run.status) {
+      const from = run.status;
+      run.status = status; run.updatedAt = nowISO();
+      state.events.push({ id: nextId("evt"), type: "run_status_changed", runId, from, to: status, at: nowISO() });
+    }
+  }
+  function assignGmSync(state, input, addMessage = true) {
+    ensureAccounts(state);
+    if (!input.clientRequestId || !String(input.clientRequestId).trim())
+      throw new Error("clientRequestId wajib ada");
+    for (const f of ["objective", "instruction", "expectedOutput"])
+      if (!input[f] || !String(input[f]).trim()) throw new Error(f + " wajib diisi");
+    if (!Array.isArray(input.completionCriteria) || !input.completionCriteria.length ||
+        input.completionCriteria.some((c) => !String(c).trim()))
+      throw new Error("completionCriteria wajib ada dan tidak kosong");
+    if (!Array.isArray(input.accounts) || !input.accounts.length)
+      throw new Error("Minimal satu akun tujuan");
+    const labels = input.accounts.map((a) =>
+      typeof a === "string" ? a : a.accountId);
+    if (new Set(labels).size !== labels.length) throw new Error("Akun tujuan duplikat ditolak");
+    for (const l of labels)
+      if (!["A", "B", "C", "D"].includes(l)) throw new Error("Akun tidak dikenal: " + l);
+    const existing = state.assignments.filter((a) => a.clientRequestId === input.clientRequestId);
+    if (existing.length)
+      return { run: clone(state.runs.find((r) => r.id === existing[0].runId)),
+        assignments: clone(existing), duplicate: true };
+    const at = nowISO();
+    const run = { id: nextId("run"), channelId: input.channelId || "gm-dispatch",
+      topic: String(input.objective).trim(), status: "waiting_for_relay",
+      participantIds: labels.map(participantIdFor), round: 1, createdAt: at, updatedAt: at };
+    state.runs.push(run);
+    gmEvent(state, run.id, "run_created", undefined, undefined, run.topic);
+    const assignments = labels.map((label, i) => {
+      const instruction = String((input.accounts[i] && input.accounts[i].instruction) ||
+        input.instruction).trim();
+      const task = { id: nextId("task"), runId: run.id, channelId: run.channelId,
+        participantId: participantIdFor(label), round: 1, kind: "analysis",
+        prompt: ["Tujuan: " + run.topic, "Instruksi untuk akun " + label + ": " + instruction,
+          "Output yang diharapkan: " + String(input.expectedOutput).trim(),
+          "Kriteria selesai: " + input.completionCriteria.map((c) => String(c).trim()).join("; ")].join("\n"),
+        status: "pending_relay", idempotencyKey: input.clientRequestId + ":" + label,
+        attempts: 0, createdAt: at };
+      state.tasks.push(task);
+      gmEvent(state, run.id, "task_created", task.id, task.participantId);
+      const assignment = { id: nextId("assign"), clientRequestId: input.clientRequestId,
+        runId: run.id, taskId: task.id, accountId: label,
+        participantId: task.participantId, registryTaskId: "frontend-" + task.id,
+        objective: run.topic, instruction,
+        expectedOutput: String(input.expectedOutput).trim(),
+        completionCriteria: input.completionCriteria.map((c) => String(c).trim()),
+        createdAt: at };
+      state.assignments.push(assignment);
+      const acc = state.accounts.find((a) => a.label === label);
+      if (acc && (acc.status === "belum_ditentukan" || acc.status === "selesai")) {
+        acc.status = "antre_broadcast"; acc.updatedAt = at;
+      }
+      return assignment;
+    });
+    if (addMessage) state.messages.push({ id: nextId("msg"), channel: "Vamos Agent",
+      who: "Muse GM", to: labels.map((l) => "Akun " + l).join(", "),
+      text: run.topic + " — " + String(input.instruction).trim(), at,
+      status: "broadcast · antre relay GM", runId: run.id });
+    return { run: clone(run), assignments: clone(assignments), duplicate: false };
+  }
+  const dispatchStage = (status, validated) =>
+    status === "pending_relay" ? "queued" : status === "received" && validated ? "validated" : status;
+
+  /* Layer orkestrasi GM browser: port P5 di atas state yang sama. */
+  class GmDispatchLayer {
+    constructor(state, adapter, policy) {
+      this.state = ensureAccounts(state);
+      this.adapter = adapter || new ManualRelayAdapter();
+      this.policy = policy || DEFAULT_POLICY;
+    }
+    async assign(input) { return assignGmSync(this.state, input); }
+    queue(runId) {
+      return this.state.assignments
+        .filter((a) => !runId || a.runId === runId)
+        .map((a) => {
+          const task = this.state.tasks.find((t) => t.id === a.taskId);
+          return task && { accountId: a.accountId, taskId: a.taskId, runId: a.runId,
+            assignmentId: a.id, status: task.status,
+            stage: dispatchStage(task.status,
+              this.state.relayValidated.some((v) => v.taskId === a.taskId)),
+            attempts: task.attempts, createdAt: task.createdAt,
+            dispatchedAt: task.dispatchedAt, deadlineAt: task.deadlineAt, error: task.error };
+        }).filter(Boolean)
+        .sort((x, y) => x.createdAt.localeCompare(y.createdAt));
+    }
+    async dispatchQueue(runId) {
+      for (const entry of this.queue(runId)) {
+        if (entry.status !== "pending_relay") continue;
+        const task = this.state.tasks.find((t) => t.id === entry.taskId);
+        try {
+          const result = await this.adapter.dispatch(clone(task));
+          task.attempts += 1;
+          if (result.ok) {
+            task.dispatchedAt = result.dispatchedAt;
+            task.deadlineAt = new Date(Date.now() + this.policy.responseTimeoutMs).toISOString();
+            this._transition(task, "dispatched");
+          } else if (!result.retryable || task.attempts >= this.policy.maxAttempts) {
+            this._transition(task, "failed", result.error);
+          } else task.error = result.error;
+        } catch (err) {
+          task.attempts += 1;
+          const message = err instanceof Error ? err.message : String(err);
+          if (task.attempts >= this.policy.maxAttempts) this._transition(task, "failed", message);
+          else task.error = message;
+        }
+        refreshGmRun(this.state, task.runId);
+      }
+      return this.queue(runId);
+    }
+    async cancelTask(taskId) {
+      const task = this.state.tasks.find((t) => t.id === taskId);
+      if (!task) throw new Error("Tugas tidak ditemukan: " + taskId);
+      this._transition(task, "cancelled", "Dibatalkan GM"); // riwayat tetap ada
+      refreshGmRun(this.state, task.runId);
+    }
+    async sweepTimeouts(runId, at) {
+      at = at || new Date();
+      let count = 0;
+      for (const entry of this.queue(runId))
+        if (entry.status === "dispatched" && entry.deadlineAt &&
+            new Date(entry.deadlineAt) < at) {
+          this._transition(this.state.tasks.find((t) => t.id === entry.taskId),
+            "timeout", "Melewati deadline respons");
+          count += 1; refreshGmRun(this.state, entry.runId);
+        }
+      return count;
+    }
+    /* Relay inbox validator P5: akun salah/duplikat/terlambat/dibatalkan. */
+    async submitResponse(sub) {
+      const base = { taskId: sub.taskId, accountId: sub.accountId };
+      const task = this.state.tasks.find((t) => t.id === sub.taskId);
+      const assignment = this.state.assignments.find((a) => a.taskId === sub.taskId);
+      if (!task || !assignment)
+        return { ...base, outcome: "rejected_unknown_task", detail: "Tugas tidak dikenal inbox" };
+      const withRun = { ...base, runId: task.runId, status: task.status };
+      if (sub.accountId !== assignment.accountId) {
+        gmEvent(this.state, task.runId, "response_rejected", task.id,
+          participantIdFor(sub.accountId), "Respons akun lain");
+        return { ...withRun, outcome: "rejected_wrong_account",
+          detail: "Tugas milik akun " + assignment.accountId + ", respons dari akun " + sub.accountId };
+      }
+      if (!sub.body || !sub.body.trim())
+        return { ...withRun, outcome: "rejected_empty", detail: "Respons kosong ditolak" };
+      if (task.status === "received") {
+        const first = this.state.relayValidated.find((v) => v.taskId === task.id);
+        if (first && first.body === sub.body) {
+          gmEvent(this.state, task.runId, "duplicate_ignored", task.id, task.participantId);
+          return { ...withRun, outcome: "duplicate", detail: "Respons sama sudah tercatat" };
+        }
+        this._recordRejected(task, sub, "duplicate_conflict");
+        return { ...withRun, outcome: "duplicate_conflict",
+          detail: "Tugas sudah validated dengan isi berbeda; respons pertama dipertahankan" };
+      }
+      if (task.status === "pending_relay")
+        return { ...withRun, outcome: "rejected_not_dispatched",
+          detail: "Tugas belum diteruskan GM; respons tidak boleh mendahului dispatch" };
+      if (["timeout", "cancelled", "failed"].includes(task.status)) {
+        const outcome = task.status === "timeout" ? "late_timeout"
+          : task.status === "cancelled" ? "rejected_cancelled" : "rejected_failed";
+        this._recordRejected(task, sub, outcome);
+        gmEvent(this.state, task.runId, "response_rejected", task.id, task.participantId,
+          "Respons " + outcome + " dicatat, tidak divalidasi");
+        return { ...withRun, outcome,
+          detail: "Tugas berstatus " + task.status + "; respons dicatat untuk audit" };
+      }
+      const response = { taskId: task.id, participantId: task.participantId,
+        body: sub.body, kind: "analysis",
+        receivedAt: sub.receivedAt || nowISO(), externalRef: sub.externalRef };
+      if (this.state.responses.some((r) => r.taskId === task.id))
+        throw new Error("Respons duplikat ditolak untuk tugas " + task.id);
+      this.state.responses.push(response);
+      this.state.relayValidated.push(clone(sub));
+      this._transition(task, "received");
+      gmEvent(this.state, task.runId, "response_received", task.id, task.participantId);
+      refreshGmRun(this.state, task.runId);
+      return { ...base, runId: task.runId, status: "received",
+        outcome: "validated", detail: "Respons diterima dan tervalidasi" };
+    }
+    combinedReport(runId) {
+      const run = this.state.runs.find((r) => r.id === runId);
+      if (!run) throw new Error("Run tidak ditemukan: " + runId);
+      const accounts = this.state.assignments.filter((a) => a.runId === runId)
+        .map((a) => {
+          const task = this.state.tasks.find((t) => t.id === a.taskId);
+          const sub = this.state.relayValidated.find((v) => v.taskId === a.taskId);
+          return { accountId: a.accountId, assignmentId: a.id, taskId: a.taskId,
+            status: task.status, stage: dispatchStage(task.status, Boolean(sub)),
+            objective: a.objective, response: sub && sub.body,
+            position: sub && sub.position, disagreement: sub && sub.disagreement,
+            error: task.error };
+        }).sort((x, y) => x.accountId.localeCompare(y.accountId));
+      const disagreements = [];
+      for (const acc of accounts)
+        if (acc.disagreement) disagreements.push("Akun " + acc.accountId + ": " + acc.disagreement);
+      const positions = accounts.filter((a) => a.position);
+      if (new Set(positions.map((a) => a.position.trim().toLowerCase())).size > 1)
+        for (const acc of positions)
+          disagreements.push("Posisi akun " + acc.accountId + ": " + acc.position);
+      return { runId, objective: run.topic, runStatus: run.status, accounts,
+        validatedCount: accounts.filter((a) => a.stage === "validated").length,
+        pendingCount: accounts.filter((a) =>
+          ["pending_relay", "dispatched", "timeout"].includes(a.status)).length,
+        failedCount: accounts.filter((a) =>
+          ["failed", "cancelled"].includes(a.status)).length,
+        disagreements,
+        rejectedResponses: clone(this.state.relayRejected.filter((r) => r.runId === runId)),
+        generatedAt: nowISO() };
+    }
+    /* Laporan gabungan semua run GM dari state yang sama (Panel GM). */
+    gmReport() {
+      const runIds = [...new Set(this.state.assignments.map((a) => a.runId))];
+      const reports = runIds.map((id) => this.combinedReport(id));
+      return { reports,
+        validatedCount: reports.reduce((n, r) => n + r.validatedCount, 0),
+        pendingCount: reports.reduce((n, r) => n + r.pendingCount, 0),
+        failedCount: reports.reduce((n, r) => n + r.failedCount, 0),
+        disagreements: reports.flatMap((r) => r.disagreements) };
+    }
+    _recordRejected(task, sub, outcome) {
+      this.state.relayRejected.push({ taskId: task.id, runId: task.runId,
+        accountId: sub.accountId, body: sub.body, outcome, at: sub.receivedAt || nowISO() });
+    }
+    _transition(task, to, error) {
+      assertTransition(task.status, to);
+      const from = task.status;
+      task.status = to; if (error) task.error = error;
+      this.state.events.push({ id: nextId("evt"), type: "task_status_changed",
+        runId: task.runId, taskId: task.id, participantId: task.participantId,
+        from, to, detail: error, at: nowISO() });
+    }
+  }
+
+  /* Broadcast Panel GM = assignment lewat layer di atas (bukan state kedua).
+     Return ringkasan turunan run untuk tampilan. */
   function createBroadcast(state, input) {
     ensureAccounts(state);
     const message = String((input && input.message) || "").trim();
     if (!message) throw new Error("Broadcast kosong ditolak");
     const target = input.target || "semua";
-    const accountIds = target === "semua"
-      ? state.accounts.map((a) => a.id)
-      : [target];
-    if (accountIds.some((id) => !state.accounts.some((a) => a.id === id)))
+    const labels = target === "semua" ? ["A", "B", "C", "D"]
+      : [target.startsWith("akun-") ? labelOf(target) : target];
+    if (labels.some((l) => !["A", "B", "C", "D"].includes(l)))
       throw new Error("Target broadcast tidak dikenal: " + target);
-    const broadcast = { id: nextId("bc"), target, accountIds, message,
-      status: "antre_relay_gm", createdAt: nowISO() };
-    state.broadcasts.push(broadcast);
-    for (const id of accountIds) {
-      const acc = state.accounts.find((a) => a.id === id);
-      if (acc.status === "belum_ditentukan" || acc.status === "selesai")
-        acc.status = "antre_broadcast";
-      acc.updatedAt = nowISO();
-    }
-    state.messages.push({ id: nextId("msg"), channel: "Vamos Agent", who: "Muse GM",
-      to: accountIds.map((id) => "Akun " + id.slice(-1).toUpperCase()).join(", "),
-      text: message, at: broadcast.createdAt, status: "broadcast · antre relay GM" });
-    return clone(broadcast);
+    const { run, assignments } = assignGmSync(state, {
+      clientRequestId: input.clientRequestId || nextId("bc"),
+      objective: input.objective || message, instruction: message,
+      expectedOutput: input.expectedOutput || "Respons akun ke GM",
+      completionCriteria: input.completionCriteria || ["Respons tervalidasi relay inbox"],
+      accounts: labels.map((accountId) => ({ accountId })),
+    });
+    return { id: run.id, runId: run.id, target,
+      accountIds: assignments.map((a) => "akun-" + a.accountId.toLowerCase()),
+      message, status: "antre_relay_gm", createdAt: run.createdAt, assignments };
   }
-  function setBroadcastStatus(state, broadcastId, status) {
+  async function setBroadcastStatus(state, runId, status) {
     ensureAccounts(state);
     if (!BROADCAST_STATUSES.includes(status))
       throw new Error("Status broadcast tidak dikenal: " + status);
-    const b = state.broadcasts.find((x) => x.id === broadcastId);
-    if (!b) throw new Error("Broadcast tidak ditemukan: " + broadcastId);
-    b.status = status; b.updatedAt = nowISO();
-    return clone(b);
+    const layer = new GmDispatchLayer(state);
+    if (status === "diteruskan") await layer.dispatchQueue(runId);
+    else if (status === "selesai") {
+      const report = layer.combinedReport(runId);
+      if (report.pendingCount) throw new Error(
+        "Belum bisa selesai: " + report.pendingCount + " tugas masih pending");
+    }
+    return layer.combinedReport(runId);
   }
   function accountTaskSummary(state) {
     ensureAccounts(state);
-    return state.accounts.map((a) => ({
-      id: a.id, label: a.label, task: a.task, status: a.status,
-      queuedBroadcasts: state.broadcasts.filter((b) =>
-        b.accountIds.includes(a.id) && b.status === "antre_relay_gm").length,
-    }));
+    const layer = new GmDispatchLayer(state);
+    return state.accounts.map((a) => {
+      const queued = layer.queue().filter((q) =>
+        q.accountId === a.label && q.status === "pending_relay").length;
+      return { id: a.id, label: a.label, task: a.task, status: a.status,
+        queuedTasks: queued, queuedBroadcasts: queued };
+    });
   }
 
   const api = { DEFAULT_POLICY, validatePolicy, canTransition, assertTransition,
@@ -416,7 +705,8 @@
     EVIDENCE_TYPES, createEvidence, buildDecision, validateDecision,
     approveDecision, saveDecision, addEvidence, saveResponseMessage, nextId,
     ACCOUNT_DEFS, ACCOUNT_STATUSES, BROADCAST_STATUSES, defaultAccounts, defaultGm,
-    ensureAccounts, setAccountTask, createBroadcast, setBroadcastStatus, accountTaskSummary };
+    ensureAccounts, setAccountTask, createBroadcast, setBroadcastStatus, accountTaskSummary,
+    GmDispatchLayer, dispatchStage, participantIdFor };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.VamosCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

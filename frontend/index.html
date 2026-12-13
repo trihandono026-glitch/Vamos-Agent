@@ -52,16 +52,45 @@
           <option value="akun-c">Akun C saja</option>
           <option value="akun-d">Akun D saja</option>
         </select></label>
-      <label>Isi broadcast / tugas
+      <label>Tujuan tugas
+        <input id="broadcast-objective" type="text" required
+          placeholder="mis. Nilai peluang produk minggu ini"></label>
+      <label>Instruksi broadcast / tugas
         <textarea id="broadcast-message" rows="3" required
           placeholder="Tulis tugas yang GM broadcast ke akun tujuan…"></textarea></label>
-      <button type="submit" class="primary">Broadcast · masuk antrean relay GM</button>
+      <label>Output yang diharapkan
+        <input id="broadcast-output" type="text" required
+          placeholder="mis. Ringkasan + posisi + bukti"></label>
+      <label>Kriteria selesai (pisah koma)
+        <input id="broadcast-criteria" type="text" required
+          placeholder="Posisi jelas, Ada bukti"></label>
+      <button type="submit" class="primary">Buat tugas GM · antre relay manual</button>
       <span id="broadcast-status" class="saved" role="status"></span>
     </form>
     <h2>Kartu 4 akun Muse</h2>
     <div class="grid" id="accounts"></div>
-    <h2>Antrean broadcast GM</h2>
+    <h2>Antrean tugas GM (assignment · task · run)</h2>
+    <div class="row"><button type="button" id="gm-dispatch-btn" class="primary">
+      Teruskan antrean relay GM</button>
+      <span id="gm-dispatch-status" class="saved" role="status"></span></div>
     <div class="grid" id="broadcast-queue"></div>
+    <h2>Relay inbox GM</h2>
+    <form class="compose" id="gm-inbox-form">
+      <label>Tugas yang dibalas<select id="gm-inbox-task"></select></label>
+      <label>Akun pengirim<select id="gm-inbox-account">
+        <option value="A">Akun A</option><option value="B">Akun B</option>
+        <option value="C">Akun C</option><option value="D">Akun D</option></select></label>
+      <label>Balasan akun<textarea id="gm-inbox-body" rows="3"
+        placeholder="Tempel balasan akun setelah relay manual GM…"></textarea></label>
+      <label>Posisi akun<input id="gm-inbox-position" type="text"
+        placeholder="mis. Lanjut jual / Tunda"></label>
+      <label>Sanggahan eksplisit<input id="gm-inbox-disagreement" type="text"
+        placeholder="Perbedaan pendapat dipertahankan apa adanya"></label>
+      <button type="submit" class="primary">Validasi inbox &amp; simpan</button>
+      <span id="gm-inbox-status" class="saved" role="status"></span>
+    </form>
+    <h2>Laporan gabungan GM</h2>
+    <div class="grid" id="gm-report"></div>
   </section>
 
   <section id="tab-diskusi" class="panel">

@@ -156,7 +156,7 @@ test("migrasi localStorage v1 aman: terverifikasi, data lama tidak dihapus", asy
   assert.equal(result.migrated, true);
   assert.equal(result.state.messages.length, 1);
   assert.equal(result.state.network.region, "Jepang");
-  assert.equal(result.state.schemaVersion, 2);
+  assert.equal(result.state.schemaVersion, S.SCHEMA_VERSION);
   assert.ok(ls.getItem(S.LEGACY_KEY)); // backup lama dipertahankan
   // migrasi kedua tidak menimpa data yang sudah ada
   const again = await S.migrateFromLocalStorage(adapter, ls);
@@ -177,7 +177,7 @@ test("impor format lama v1 dimigrasi dan tervalidasi", async () => {
   const imported = await adapter.importJSON(JSON.stringify({ channel: "Clipper",
     messages: [{ channel: "Clipper", who: "Muse", text: "catatan", at: "x", status: "catatan" }],
     network: null }));
-  assert.equal(imported.schemaVersion, 2);
+  assert.equal(imported.schemaVersion, S.SCHEMA_VERSION);
   assert.equal(imported.messages.length, 1);
 });
 
@@ -208,20 +208,23 @@ test("model 4 akun A/B/C/D: tugas ditentukan Awang, GM broadcast antre relay", a
   assert.equal(summary.find((a) => a.label === "C").queuedBroadcasts, 2);
   assert.equal(summary.find((a) => a.label === "A").queuedBroadcasts, 1);
 
-  // Awang off: GM handle (status tersimpan), broadcast diteruskan GM
+  // Awang off: GM handle (status tersimpan), tugas diteruskan lewat layer
   state.gm.awangOnline = false;
-  C.setBroadcastStatus(state, all.id, "diteruskan");
+  await C.setBroadcastStatus(state, all.id, "diteruskan");
+  assert.equal(state.broadcasts.length, 0); // bukan state UI kedua
+  assert.equal(state.assignments.length, 5);
+  assert.equal(state.tasks.filter((t) => t.status === "dispatched").length, 4);
   await adapter.save(state);
   const restored = await adapter.load();
   assert.equal(restored.accounts.length, 4);
   assert.equal(restored.accounts[1].task, "Blox Rush");
-  assert.equal(restored.broadcasts.length, 2);
+  assert.equal(restored.assignments.length, 5);
   assert.equal(restored.gm.awangOnline, false);
 
   // Ekspor/impor JSON mempertahankan akun/broadcast/GM
   const imported = await new S.MemoryStorageAdapter().importJSON(await adapter.exportJSON());
   assert.deepEqual(imported.accounts.map((a) => a.id), restored.accounts.map((a) => a.id));
-  assert.deepEqual(imported.broadcasts.map((b) => b.id), restored.broadcasts.map((b) => b.id));
+  assert.deepEqual(imported.assignments.map((a) => a.id), restored.assignments.map((a) => a.id));
   assert.equal(imported.gm.awangOnline, false);
 
   // Impor akun/status tidak valid ditolak, data lama utuh

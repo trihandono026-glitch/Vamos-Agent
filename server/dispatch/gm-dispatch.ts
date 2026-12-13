@@ -43,6 +43,8 @@ import type { AccountRegistry } from "../accounts/registry.ts";
 import { DEFAULT_POLICY, type OrchestrationPolicy } from "../orchestration/policy.ts";
 import { assertTransition } from "../orchestration/state-machine.ts";
 import type { OrchestrationStore } from "../orchestration/store.ts";
+import type { GmOrchestrationSnapshot } from "../../shared/types/persistence.ts";
+import { parseGmSnapshot, validateGmSnapshot } from "./persistence.ts";
 
 let seq = 0;
 function nextId(prefix: string): string {
@@ -388,6 +390,64 @@ export class GmTaskDispatch {
       rejectedResponses: this.rejected.filter((r) => r.runId === runId),
       generatedAt: now(),
     };
+  }
+
+  /**
+   * P6.1 snapshot persisten assignment/task/run/status dispatch.
+   * Identitas + relasi utuh, riwayat pembatalan/penolakan ikut,
+   * tanpa kredensial. Inilah yang dipulihkan setelah reload.
+   */
+  async snapshot(): Promise<GmOrchestrationSnapshot> {
+    const snap: GmOrchestrationSnapshot = {
+      app: "vamos-agent", kind: "gm-orchestration-snapshot", schemaVersion: 1,
+      exportedAt: now(),
+      registry: this.registry.snapshot(),
+      runs: await this.store.listRuns(),
+      tasks: await this.store.listTasks(),
+      responses: await this.store.listResponses(),
+      events: await this.store.listEvents(),
+      assignments: structuredClone([...this.assignments.values()]),
+      validatedResponses: structuredClone([...this.validated.values()]),
+      rejectedResponses: structuredClone(this.rejected),
+    };
+    const v = validateGmSnapshot(snap);
+    if (!v.ok) throw new Error("Snapshot internal tidak valid: " + v.errors.join("; "));
+    return snap;
+  }
+
+  async exportJSON(): Promise<string> {
+    return JSON.stringify(await this.snapshot(), null, 2);
+  }
+
+  /**
+   * Impor/pemulihan atomik: validasi penuh dulu; snapshot corrupt atau
+   * relasi rusak ditolak dan state berjalan tidak berubah sama sekali.
+   * Antrean pending/dispatched pulih apa adanya (tidak diklaim terkirim),
+   * tugas cancelled tetap cancelled beserta riwayat event-nya.
+   */
+  async restore(snapshot: GmOrchestrationSnapshot): Promise<void> {
+    const v = validateGmSnapshot(snapshot);
+    if (!v.ok || !v.snapshot)
+      throw new Error("Snapshot tidak valid: " + v.errors.join("; "));
+    const snap = v.snapshot;
+    this.registry.restore(structuredClone(snap.registry));
+    await this.store.replaceAll({
+      runs: snap.runs, tasks: snap.tasks,
+      responses: snap.responses, events: snap.events,
+    });
+    this.assignments = new Map(snap.assignments.map((a) => [a.id, structuredClone(a)]));
+    this.byClientRequest = new Map();
+    for (const a of snap.assignments) {
+      const list = this.byClientRequest.get(a.clientRequestId) ?? [];
+      list.push(a.id);
+      this.byClientRequest.set(a.clientRequestId, list);
+    }
+    this.validated = new Map(snap.validatedResponses.map((r) => [r.taskId, structuredClone(r)]));
+    this.rejected = structuredClone(snap.rejectedResponses);
+  }
+
+  async importJSON(jsonText: string): Promise<void> {
+    await this.restore(parseGmSnapshot(jsonText));
   }
 
   private assignmentForTask(taskId: string): GmTaskAssignment | undefined {
