@@ -148,6 +148,9 @@ private class UiPrefs(context: Context) {
     var vpnAccounts: Set<String>
         get() = p.getStringSet("vpn_accounts", emptySet()) ?: emptySet()
         set(v) = p.edit().putStringSet("vpn_accounts", v).apply()
+    var autoApproveAccounts: Set<String>
+        get() = p.getStringSet("auto_approve_accounts", emptySet()) ?: emptySet()
+        set(v) = p.edit().putStringSet("auto_approve_accounts", v).apply()
     var notifOn: Boolean
         get() = p.getBoolean("notif_on", true)
         set(v) = p.edit().putBoolean("notif_on", v).apply()
@@ -202,6 +205,7 @@ private fun VamosApp() {
     var vpnOn by remember { mutableStateOf(ui.vpnOn) }
     var vpnServer by remember { mutableStateOf(ui.vpnServer) }
     var vpnAccounts by remember { mutableStateOf(ui.vpnAccounts) }
+    var autoApprove by remember { mutableStateOf(ui.autoApproveAccounts) }
     var vpnState by remember { mutableStateOf(VamosVpn.state) }
     var vpnExitIp by remember { mutableStateOf(VamosVpn.exitIp) }
     var vpnDetail by remember { mutableStateOf(VamosVpn.detail) }
@@ -354,7 +358,15 @@ private fun VamosApp() {
                     onGrid = { grid = it; ui.grid = it },
                     settingsFor = { settingsFor(it, indexOf(it)) },
                     onOpen = { openAccount(it) }, onPopup = { popup = it },
-                    onAdd = { showAdd = true })
+                    onAdd = { showAdd = true },
+                    vpnOn = vpnOn, vpnServer = vpnServer,
+                    vpnState = vpnState, vpnDetail = vpnDetail,
+                    vpnExitIp = vpnExitIp,
+                    onVpnToggle = { on ->
+                        vpnOn = on; ui.vpnOn = on
+                        if (on) VamosVpn.start(context, vpnServer)
+                        else VamosVpn.stop(context)
+                    })
                 Tab.MONITOR -> MonitorScreen(accounts, activityStore,
                     settingsFor = { settingsFor(it, indexOf(it)) },
                     onOpen = { openAccount(it) },
@@ -402,6 +414,12 @@ private fun VamosApp() {
 
     popup?.let { account ->
         AccountPopup(account, account.id in vpnAccounts && vpnOn,
+            autoApprove = account.id in autoApprove,
+            onAutoApprove = { on ->
+                autoApprove = if (on) autoApprove + account.id
+                    else autoApprove - account.id
+                ui.autoApproveAccounts = autoApprove
+            },
             onDismiss = { popup = null }, onOpen = { openAccount(account) },
             onEdit = { editing = account }, onReset = { resetting = account },
             onDelete = { deleting = account })
@@ -475,6 +493,56 @@ private fun statusLabel(a: MuseAccount, s: AccountNetworkSettings) = when {
     else -> "siap"
 }
 
+/** Kartu besar: sisa Weekly % + Extra sisa token akun terakhir dibuka. */
+@Composable
+private fun HeroQuotaCard(account: MuseAccount, onOpen: () -> Unit) {
+    val context = LocalContext.current
+    val quota = QuotaStore(context).load(account.id)
+    val t = themeFor(account)
+    Column(Modifier.fillMaxWidth()
+        .shadow(6.dp, RoundedCornerShape(22.dp), clip = false)
+        .clip(RoundedCornerShape(22.dp))
+        .background(Brush.linearGradient(listOf(t.from, t.to)))
+        .clickable(onClick = onOpen).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AvatarBadge(account, 44, 18); Spacer(Modifier.width(10.dp))
+            Text(account.displayName, color = Color.White, fontSize = 17.sp,
+                fontWeight = FontWeight.Black, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("Weekly", color = Color.White.copy(alpha = 0.85f),
+                fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+        val sisa = quota?.weeklyRemainingPercent
+        if (sisa != null) {
+            Text("Sisa $sisa%",
+                color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Black)
+            Box(Modifier.fillMaxWidth().height(7.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(Color.White.copy(alpha = 0.35f))) {
+                Box(Modifier
+                    .fillMaxWidth(sisa / 100f)
+                    .height(7.dp).clip(RoundedCornerShape(4.dp))
+                    .background(Color.White))
+            }
+            Text(buildString {
+                append("Extra sisa ")
+                append(quota.additionalBalanceTokens?.let {
+                    "${formatTokens(it)} token" }
+                    ?: quota.additionalLeftText.ifBlank { "—" })
+                if (quota.weeklyResetText.isNotBlank())
+                    append(" · reset ${quota.weeklyResetText}")
+            }, color = Color.White.copy(alpha = 0.92f), fontSize = 13.sp,
+                fontWeight = FontWeight.Bold)
+        } else {
+            Text("Sisa —%", color = Color.White, fontSize = 40.sp,
+                fontWeight = FontWeight.Black)
+            Text("Ketuk untuk buka akun, kuota terbaca otomatis",
+                color = Color.White.copy(alpha = 0.92f), fontSize = 13.sp)
+        }
+    }
+}
+
 @Composable
 private fun QuotaLine(accountId: String) {
     val context = LocalContext.current
@@ -487,9 +555,9 @@ private fun QuotaLine(accountId: String) {
         }
         Spacer(Modifier.height(3.dp))
         Text(when (quota) {
-            QuotaState.Unavailable -> "Weekly · —"
+            QuotaState.Unavailable -> "Sisa —% · Weekly"
             is QuotaState.Known -> quota.label
-        }, color = Muted, fontSize = 12.sp)
+        }, color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -519,6 +587,8 @@ private fun AccountsScreen(
     grid: Boolean, onGrid: (Boolean) -> Unit,
     settingsFor: (MuseAccount) -> AccountNetworkSettings,
     onOpen: (MuseAccount) -> Unit, onPopup: (MuseAccount) -> Unit, onAdd: () -> Unit,
+    vpnOn: Boolean, vpnServer: String, vpnState: VamosVpn.State,
+    vpnDetail: String, vpnExitIp: String?, onVpnToggle: (Boolean) -> Unit,
 ) {
     val now = System.currentTimeMillis()
     val filtered = when (filter) {
@@ -533,6 +603,41 @@ private fun AccountsScreen(
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item { Spacer(Modifier.height(10.dp)); Header("Vamos", "${accounts.size} akun") }
+            // VPN sambungkan/putuskan langsung di beranda.
+            item {
+                PanelBox {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TabIcon(TabIconKind.SHIELD, if (vpnOn) Amber else Muted, Modifier.size(26.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Vamos VPN · $vpnServer", color = Ink,
+                                fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(when {
+                                !vpnOn -> "mati"
+                                vpnState == VamosVpn.State.CONNECTED ->
+                                    "terhubung" + (vpnExitIp?.let { " · $it" } ?: "")
+                                vpnDetail.isNotBlank() -> vpnDetail
+                                else -> "menghubungkan…"
+                            }, color = Muted, fontSize = 12.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(onClick = { onVpnToggle(!vpnOn) },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (vpnOn) Edge else Amber,
+                                contentColor = Ink)) {
+                            Text(if (vpnOn) "Putuskan" else "Sambungkan",
+                                fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+            // Kartu besar akun terakhir dibuka: Sisa % Weekly + Extra.
+            accounts.maxByOrNull { it.lastOpenedAtMillis }
+                ?.takeIf { accounts.isNotEmpty() }?.let { hero ->
+                    item { HeroQuotaCard(hero) { onOpen(hero) } }
+                }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
@@ -782,6 +887,77 @@ private fun MonitorScreen(
                 }
             }
         }
+        // Ringkasan performa & kuota semua akun.
+        item {
+            val quotas = accounts.mapNotNull { QuotaStore(context).load(it.id) }
+            val used = quotas.mapNotNull { it.weeklyUsedPercent }
+            PanelBox {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Kuota semua akun", color = Ink, fontSize = 15.sp,
+                                fontWeight = FontWeight.Black)
+                            Text(if (used.isEmpty())
+                                "Belum ada kuota terbaca"
+                                else "Rata-rata terpakai ${used.average().toInt()}% · " +
+                                    "${used.size} dari ${accounts.size} akun terbaca",
+                                color = Muted, fontSize = 12.sp)
+                        }
+                        Button(onClick = {
+                            // Kuota hanya bisa dibaca dari sesi login tiap
+                            // akun, jadi Cek membuka akun yang paling lama
+                            // belum dicek; ulangi untuk akun berikutnya.
+                            val target = accounts.minByOrNull {
+                                QuotaStore(context).load(it.id)?.syncedAtMillis ?: 0L
+                            }
+                            if (target != null) onOpen(target)
+                        }, enabled = accounts.isNotEmpty(),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Amber, contentColor = Ink)) {
+                            Text("Cek token semua", fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp)
+                        }
+                    }
+                    if (used.isNotEmpty()) QuotaBar(used.average().toInt())
+                }
+            }
+        }
+        // Sesi & RAM
+        item {
+            PanelBox {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Sesi & RAM", color = Ink, fontSize = 15.sp,
+                            fontWeight = FontWeight.Black,
+                            modifier = Modifier.weight(1f))
+                        TextButton(onClick = {
+                            accounts.forEach { onCloseSession(it) }
+                            System.gc(); refreshTick++
+                        }) { Text("Bebaskan RAM", color = Ink, fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold) }
+                    }
+                    Text("RAM aplikasi ${monitor.appHeapUsedMb}/${monitor.appHeapMaxMb} MB · " +
+                        "RAM HP ${monitor.deviceRamUsedPercent}% · ${accounts.size} profil terisolasi",
+                        color = Muted, fontSize = 12.sp)
+                    QuotaBar(monitor.deviceRamUsedPercent)
+                    accounts.forEach { a ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AvatarBadge(a, 28, 12); Spacer(Modifier.width(8.dp))
+                            Text(a.displayName, color = Ink, fontSize = 13.sp,
+                                modifier = Modifier.weight(1f), maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                            Text(if (a.lastOpenedAtMillis > 0L)
+                                "sesi tersimpan · ${formatTime(a.lastOpenedAtMillis)}"
+                                else "belum dibuka",
+                                color = Muted, fontSize = 11.sp)
+                            TextButton(onClick = { onCloseSession(a) }) {
+                                Text("Tutup", color = Muted, fontSize = 12.sp) }
+                        }
+                    }
+                }
+            }
+        }
         if (accounts.isEmpty()) item {
             Text("Belum ada akun.", color = Muted, fontSize = 13.sp)
         }
@@ -797,7 +973,7 @@ private fun MonitorScreen(
                                 overflow = TextOverflow.Ellipsis)
                             Text(statusLabel(a, settingsFor(a)) +
                                 if (quota != null && quota.syncedAtMillis > 0)
-                                    " · kuota ${formatTime(quota.syncedAtMillis)}" else "",
+                                    " · dicek ${formatTime(quota.syncedAtMillis)}" else "",
                                 color = Muted, fontSize = 11.sp)
                         }
                     }
@@ -852,8 +1028,10 @@ private fun MonitorScreen(
                     }
                     Row {
                         TextButton(onClick = { onOpen(a) }) {
-                            Text("Buka", color = Ink, fontSize = 12.sp,
+                            Text("Cek", color = Ink, fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold) }
+                        TextButton(onClick = { onOpen(a) }) {
+                            Text("Buka", color = Muted, fontSize = 12.sp) }
                         TextButton(onClick = { onCloseSession(a) }) {
                             Text("Tutup tab", color = Muted, fontSize = 12.sp) }
                         TextButton(onClick = { onReset(a) }) {
@@ -1054,6 +1232,7 @@ private fun AccountSheet(
 @Composable
 private fun AccountPopup(
     account: MuseAccount, vpnActive: Boolean,
+    autoApprove: Boolean, onAutoApprove: (Boolean) -> Unit,
     onDismiss: () -> Unit, onOpen: () -> Unit, onEdit: () -> Unit,
     onReset: () -> Unit, onDelete: () -> Unit,
 ) {
@@ -1077,6 +1256,17 @@ private fun AccountPopup(
                     else formatTime(account.lastOpenedAtMillis))
                 InfoRow("Dibuat", formatTime(account.createdAtMillis))
                 if (account.taskLabel.isNotBlank()) InfoRow("Tugas", account.taskLabel)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Auto-approve persetujuan", color = Ink,
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("Kartu Izinkan di sesi akun ini diklik otomatis",
+                            color = Muted, fontSize = 11.sp)
+                    }
+                    Switch(autoApprove, onAutoApprove,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Ink, checkedTrackColor = Amber))
+                }
                 Row {
                     TextButton(onClick = onEdit) {
                         Text("Avatar / nama", color = Muted, fontSize = 12.sp) }

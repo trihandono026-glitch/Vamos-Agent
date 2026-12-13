@@ -123,6 +123,33 @@ private const val MUSE_HOME = "https://muse.ai"
 private const val QUOTA_BRIDGE_NAME = "VamosQuotaBridge"
 
 /*
+ * Auto-approve (opt-in per account, default off): when the owner turned
+ * it on for this account in the account popup, permission cards in this
+ * account's own Muse session ("Izinkan" / "Allow" / "Setujui") are
+ * clicked automatically. Exact button text only, never "Tolak"/"Deny",
+ * and only on muse.ai. This is the owner's explicit per-account
+ * choice; with the toggle off nothing is ever clicked.
+ */
+private val AUTO_APPROVE_JS = """
+(function () {
+  var host = location.hostname || '';
+  if (host !== 'muse.ai' && host.slice(-8) !== '.muse.ai') return;
+  if (window.__vamosAutoApprove) return;
+  window.__vamosAutoApprove = true;
+  var labels = ['izinkan', 'allow', 'setujui', 'approve'];
+  function scan() {
+    var els = document.querySelectorAll('button, [role="button"]');
+    for (var i = 0; i < els.length; i++) {
+      var t = (els[i].innerText || els[i].textContent || '').trim().toLowerCase();
+      if (labels.indexOf(t) !== -1 && !els[i].disabled) { els[i].click(); return; }
+    }
+  }
+  scan();
+  setInterval(scan, 1500);
+})();
+""".trimIndent()
+
+/*
  * Quota read, proven against the public peraja/muse-multi source
  * (MIT, checked 2026-12-13) as technical reference only; this script is
  * Vamos's own implementation of the same muse.ai protocol:
@@ -638,11 +665,22 @@ abstract class AccountBrowserActivity : ComponentActivity() {
         mainHandler.postDelayed(quotaTicker, 20_000)
     }
 
+    private fun autoApproveEnabled(): Boolean = runCatching {
+        getSharedPreferences("vamos_ui", MODE_PRIVATE)
+            .getStringSet("auto_approve_accounts", emptySet())
+            ?.contains(account.id) == true
+    }.getOrDefault(false)
+
+    private fun injectAutoApprove(view: WebView) {
+        if (autoApproveEnabled()) view.evaluateJavascript(AUTO_APPROVE_JS, null)
+    }
+
     private val quotaTicker = object : Runnable {
         override fun run() {
             val view = webView
             if (view != null && control.mayLoadPage && isMuseHost(view.url)) {
                 view.evaluateJavascript(QUOTA_SYNC_JS, null)
+                injectAutoApprove(view)
             }
             mainHandler.postDelayed(this, 20_000)
         }
@@ -759,6 +797,7 @@ abstract class AccountBrowserActivity : ComponentActivity() {
                     // logged-in muse.ai session, same-origin only.
                     if (control.mayLoadPage && isMuseHost(url)) {
                         syncQuotaSoon()
+                        injectAutoApprove(view)
                     }
                 }
 
