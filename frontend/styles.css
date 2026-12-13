@@ -1,0 +1,42 @@
+:root{--bg:#0b0f14;--surface:#131a22;--surface2:#182230;--text:#eef2f5;--muted:#9fb0bd;--gold:#d4af5f;--teal:#2dd4bf;--border:#263544;--warn:#f5c451}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.sr{position:absolute;left:-9999px}
+.topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px;background:linear-gradient(135deg,#101820,#0b0f14);border-bottom:1px solid var(--border);position:sticky;top:0;z-index:5}
+.brand{display:flex;gap:12px;align-items:center}.logo{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-weight:800;font-size:22px;color:#14100a;background:linear-gradient(135deg,var(--gold),var(--teal))}
+h1{margin:0;font-size:22px;letter-spacing:.02em}.brand p{margin:0;color:var(--muted);font-size:13px}
+.badge{font-size:11px;font-weight:700;padding:6px 10px;border-radius:999px;border:1px solid var(--warn);color:var(--warn);white-space:nowrap}
+.scoreboard{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;padding:14px 16px 4px}
+.score{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:12px}
+.score-label{display:block;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
+.score strong{font-size:19px;color:var(--gold)}.score small{display:block;color:var(--muted)}
+.tabs{display:flex;gap:8px;padding:14px 16px;overflow-x:auto}
+.tabs button{flex:1;min-width:92px;padding:11px;border-radius:999px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-weight:600;cursor:pointer}
+.tabs button.active{background:linear-gradient(135deg,var(--gold),#b98f3e);color:#14100a;border-color:transparent}
+main{padding:0 16px 24px;max-width:980px;margin:0 auto}
+.panel{display:none}.panel.active{display:block}
+.note{color:var(--muted);font-size:14px}
+.channels{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px}
+.channels button{white-space:nowrap;padding:8px 12px;border-radius:999px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer}
+.channels button.active{border-color:var(--teal);color:var(--teal)}
+.messages{display:flex;flex-direction:column;gap:10px;margin:14px 0}
+.msg{max-width:88%;padding:10px 14px;border-radius:16px;background:var(--surface);border:1px solid var(--border)}
+.msg.me{align-self:flex-end;background:#1d2b26;border-color:#24584c}
+.msg .who{font-size:12px;font-weight:700;color:var(--teal)}
+.msg.me .who{color:var(--gold)}.msg p{margin:4px 0}.msg small{color:var(--muted)}
+.compose{display:grid;gap:8px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:12px}
+select,textarea,input[type=text],input[type=number]{width:100%;padding:11px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font:inherit}
+button.primary,.file-btn{padding:12px 16px;border:0;border-radius:12px;background:linear-gradient(135deg,var(--teal),#14b8a6);color:#04211c;font-weight:800;cursor:pointer;text-align:center}
+.grid{display:grid;gap:12px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:16px;margin-bottom:12px}
+.card h2,.card h3{margin:0 0 6px}.card p{color:var(--muted);margin:4px 0}
+.avatar{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;font-weight:800;color:#10151b}
+.person{display:flex;gap:12px;align-items:center}
+.tag{font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;border:1px solid var(--border);color:var(--muted)}
+.tag.gold{color:var(--gold);border-color:var(--gold)}.tag.teal{color:var(--teal);border-color:var(--teal)}
+.form-grid{display:grid;gap:12px}.form-grid label{display:grid;gap:6px;color:var(--muted);font-size:14px}
+.check{display:flex!important;align-items:center;gap:8px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}.dot-off{background:#f87171}
+.row{display:flex;flex-wrap:wrap;gap:10px}.row button{padding:12px 16px;border-radius:12px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer}
+.saved{color:var(--teal);font-size:14px}
+footer{padding:18px 16px 90px;color:var(--muted);font-size:13px;text-align:center}
+@media(min-width:720px){.scoreboard{grid-template-columns:repeat(4,1fr)}.grid{grid-template-columns:repeat(2,1fr)}.form-grid{grid-template-columns:repeat(2,1fr)}}

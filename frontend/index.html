@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vamos Agent — War Room</title>
+<meta name="description" content="Vamos Agent: ruang kerja multi-AI Awang. Frontend statis mandiri, data lokal, relay manual.">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="logo" aria-hidden="true">V</div>
+    <div>
+      <h1>Vamos Agent</h1>
+      <p>10 peserta · relay manual via Muse · data lokal browser</p>
+    </div>
+  </div>
+  <span class="badge badge-warn" title="Frontend statis mandiri; bukan koneksi API live">STATIS · RELAY MANUAL</span>
+</header>
+
+<section class="scoreboard" aria-label="Papan skor">
+  <div class="score"><span class="score-label">Earned Blox Rush</span><strong>$2.00</strong><small>belum payout · 13 Des 2026</small></div>
+  <div class="score"><span class="score-label">Funnel Lynk</span><strong>68 → 18 → Rp0</strong><small>views → klik → penjualan</small></div>
+  <div class="score"><span class="score-label">Slot Sekejap Fakta</span><strong>12.00 &amp; 19.00 WIB</strong><small>2 video/hari masa uji</small></div>
+  <div class="score"><span class="score-label">Biaya wajib</span><strong>Rp0</strong><small>Zero-Cost First</small></div>
+</section>
+
+<nav class="tabs" role="tablist" aria-label="Bagian War Room">
+  <button role="tab" data-tab="diskusi" class="active">Diskusi</button>
+  <button role="tab" data-tab="tim">Tim</button>
+  <button role="tab" data-tab="project">Project</button>
+  <button role="tab" data-tab="keputusan">Keputusan</button>
+  <button role="tab" data-tab="kontrol">Kontrol</button>
+</nav>
+
+<main>
+  <section id="tab-diskusi" class="panel active">
+    <div class="channels" id="channels" aria-label="Channel diskusi"></div>
+    <p class="note">Pesan tersimpan lokal di browser ini (localStorage). Status
+    <strong>menunggu diteruskan</strong> berarti Muse meneruskan manual lewat
+    browser ke ChatGPT/Gemini — bukan real-time, bukan API.</p>
+    <div class="messages" id="messages" aria-live="polite"></div>
+    <form class="compose" id="compose">
+      <label class="sr" for="recipient">Tujuan</label>
+      <select id="recipient">
+        <option>Semua peserta</option><option>ChatGPT</option><option>Gemini</option>
+        <option>Muse GM</option><option>Awang (CEO)</option>
+      </select>
+      <label class="sr" for="draft">Pesan</label>
+      <textarea id="draft" rows="2" placeholder="Tulis instruksi atau pesan…" required></textarea>
+      <button type="submit" class="primary">Simpan &amp; antre relay</button>
+    </form>
+  </section>
+
+  <section id="tab-tim" class="panel"><div class="grid" id="team"></div></section>
+  <section id="tab-project" class="panel"><div class="grid" id="projects"></div></section>
+
+  <section id="tab-keputusan" class="panel">
+    <p class="note">Panel TACP: alasan, asumsi, risiko, metrik, cara uji.
+    Perbedaan pendapat dicatat, tidak disembunyikan. Persetujuan akhir milik Awang.</p>
+    <div class="grid" id="decisions"></div>
+  </section>
+
+  <section id="tab-kontrol" class="panel">
+    <div class="card">
+      <h2>Network &amp; Privacy</h2>
+      <p class="status-line"><span class="dot dot-off"></span>
+      <strong>CONFIGURED · NOT CONNECTED</strong> — tunnel belum aktif dan
+      belum terverifikasi. Halaman web ini tidak menjalankan VPN sungguhan.</p>
+      <form id="network-form" class="form-grid">
+        <label>Region pilihan
+          <select id="net-region">
+            <option>Indonesia</option><option>Singapura</option><option>Jepang</option>
+            <option>Amerika Serikat</option><option>Belanda</option><option>Jerman</option>
+            <option>Australia</option><option>India</option>
+          </select></label>
+        <label>Protokol VPN
+          <select id="net-protocol"><option>WireGuard</option><option>OpenVPN</option><option>IKEv2</option></select></label>
+        <label>Nama profil VPN<input id="net-profile" type="text" placeholder="mis. profil-utama"></label>
+        <label>Jenis proxy
+          <select id="net-proxy-type"><option>HTTP</option><option>SOCKS5</option></select></label>
+        <label>Host proxy<input id="net-proxy-host" type="text" placeholder="host (tanpa password)"></label>
+        <label>Port proxy<input id="net-proxy-port" type="number" min="1" max="65535" placeholder="8080"></label>
+        <label>Mode diskusi
+          <select id="room-mode"><option>Round-table</option><option>Fokus GM</option>
+          <option>Kritik silang</option><option>Bebas</option></select></label>
+        <label class="check"><input type="checkbox" id="room-cross" checked> Cross-critique</label>
+        <label class="check"><input type="checkbox" id="room-journal" checked> Decision journal</label>
+        <button type="submit" class="primary">Simpan pengaturan lokal</button>
+        <span id="network-saved" class="saved" role="status"></span>
+      </form>
+      <p class="note">Password proxy tidak pernah disimpan. Konfigurasi hanya
+      tersimpan di browser ini.</p>
+    </div>
+
+    <div class="card">
+      <h2>Data lokal</h2>
+      <p class="note">Ekspor JSON untuk backup/pindah perangkat. Impor menimpa
+      data lokal saat ini.</p>
+      <div class="row">
+        <button id="export-btn" class="primary" type="button">Ekspor JSON</button>
+        <label class="file-btn">Impor JSON<input id="import-file" type="file" accept="application/json" hidden></label>
+        <button id="reset-btn" type="button">Reset data lokal</button>
+      </div>
+      <span id="data-status" class="saved" role="status"></span>
+    </div>
+  </section>
+</main>
+
+<footer>Vamos Agent · frontend statis mandiri (P3) · Zero-Cost First ·
+relay manual, tunnel belum terverifikasi · lihat docs/RUNTIME-DECOUPLING-AUDIT.md</footer>
+<script src="app.js"></script>
+</body>
+</html>
