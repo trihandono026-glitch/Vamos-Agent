@@ -22,7 +22,13 @@ data class MuseAccount(
     val taskLabel: String = "",
     val createdAtMillis: Long,
     val lastOpenedAtMillis: Long = 0L,
+    /** Avatar symbol chosen by the owner; blank = badge letter. */
+    val avatarSymbol: String = "",
+    /** Colour theme index (see VamosThemes in MainActivity). */
+    val colorTheme: Int = 0,
 ) {
+    val avatarText: String get() = avatarSymbol.ifBlank { badgeLetter }
+
     /** Stable WebView profile name for this account; never reused by another. */
     val profileName: String get() = profileNameFor(id)
 
@@ -33,12 +39,20 @@ data class MuseAccount(
         fun profileNameFor(id: String): String =
             "vamos_" + id.lowercase().filter { it.isLetterOrDigit() || it == '_' || it == '-' }
 
-        fun new(displayName: String, taskLabel: String, nowMillis: Long): MuseAccount =
+        fun new(
+            displayName: String,
+            taskLabel: String,
+            nowMillis: Long,
+            avatarSymbol: String = "",
+            colorTheme: Int = 0,
+        ): MuseAccount =
             MuseAccount(
                 id = UUID.randomUUID().toString(),
                 displayName = displayName.trim(),
                 taskLabel = taskLabel.trim(),
                 createdAtMillis = nowMillis,
+                avatarSymbol = avatarSymbol,
+                colorTheme = colorTheme,
             )
     }
 }
@@ -71,6 +85,8 @@ class AccountStore(context: Context) {
                     taskLabel = o.optString("taskLabel", ""),
                     createdAtMillis = o.optLong("createdAtMillis", 0L),
                     lastOpenedAtMillis = o.optLong("lastOpenedAtMillis", 0L),
+                    avatarSymbol = o.optString("avatarSymbol", ""),
+                    colorTheme = o.optInt("colorTheme", 0),
                 )
             }
         }.getOrDefault(emptyList())
@@ -86,6 +102,8 @@ class AccountStore(context: Context) {
                     .put("taskLabel", account.taskLabel)
                     .put("createdAtMillis", account.createdAtMillis)
                     .put("lastOpenedAtMillis", account.lastOpenedAtMillis)
+                    .put("avatarSymbol", account.avatarSymbol)
+                    .put("colorTheme", account.colorTheme)
             )
         }
         prefs.edit().putString(KEY_ACCOUNTS, array.toString()).apply()
@@ -94,5 +112,59 @@ class AccountStore(context: Context) {
     private companion object {
         const val PREFS = "vamos_accounts"
         const val KEY_ACCOUNTS = "accounts_json"
+    }
+}
+
+/**
+ * Real open-history per account (timestamps only, no content), feeding the
+ * Monitor screen's 7-day activity chart. Counts only opens recorded by
+ * this version; nothing is back-filled or invented.
+ */
+class ActivityStore(context: Context) {
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun recordOpen(accountId: String, nowMillis: Long) {
+        val kept = (load(accountId) + nowMillis)
+            .filter { it > nowMillis - KEEP_MILLIS }
+            .takeLast(MAX_EVENTS)
+        prefs.edit()
+            .putString(KEY_PREFIX + accountId, kept.joinToString(","))
+            .apply()
+    }
+
+    fun load(accountId: String): List<Long> =
+        prefs.getString(KEY_PREFIX + accountId, null)
+            ?.split(",")
+            ?.mapNotNull { it.toLongOrNull() }
+            ?: emptyList()
+
+    fun remove(accountId: String) {
+        prefs.edit().remove(KEY_PREFIX + accountId).apply()
+    }
+
+    private companion object {
+        const val PREFS = "vamos_activity"
+        const val KEY_PREFIX = "opens_"
+        const val KEEP_MILLIS = 30L * 24 * 60 * 60 * 1000
+        const val MAX_EVENTS = 500
+    }
+}
+
+/** Small owner preferences for the shell UI. No credentials, ever. */
+class AppSettingsStore(context: Context) {
+    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    var confirmEmergency: Boolean
+        get() = prefs.getBoolean(KEY_CONFIRM_EMERGENCY, true)
+        set(value) = prefs.edit().putBoolean(KEY_CONFIRM_EMERGENCY, value).apply()
+
+    var openAfterAdd: Boolean
+        get() = prefs.getBoolean(KEY_OPEN_AFTER_ADD, true)
+        set(value) = prefs.edit().putBoolean(KEY_OPEN_AFTER_ADD, value).apply()
+
+    private companion object {
+        const val PREFS = "vamos_settings"
+        const val KEY_CONFIRM_EMERGENCY = "confirm_emergency"
+        const val KEY_OPEN_AFTER_ADD = "open_after_add"
     }
 }

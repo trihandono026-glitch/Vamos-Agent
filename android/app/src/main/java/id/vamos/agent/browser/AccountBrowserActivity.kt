@@ -1,8 +1,10 @@
 package id.vamos.agent.browser
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -24,7 +26,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -36,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -103,6 +108,8 @@ abstract class AccountBrowserActivity : ComponentActivity() {
     private lateinit var settingsStore: AccountNetworkSettingsStore
     private var refreshUi: () -> Unit = {}
     private var lane: Int = 0
+    private var confirmEmergency: Boolean = true
+    private var closeReceiver: BroadcastReceiver? = null
 
     /**
      * Persist this account's desired settings after every change, so
@@ -182,6 +189,24 @@ abstract class AccountBrowserActivity : ComponentActivity() {
             }.getOrDefault(AccountNetworkMode.NORMAL)
         }
 
+        confirmEmergency =
+            intent.getBooleanExtra(EXTRA_CONFIRM_EMERGENCY, true)
+        // "Tutup sesi" from Sesi & RAM: only this account's screen
+        // closes; the saved session/profile stays untouched.
+        closeReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.getStringExtra(EXTRA_ACCOUNT_ID) == account.id) {
+                    finish()
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            this,
+            closeReceiver,
+            IntentFilter(ACTION_CLOSE_SESSION),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -200,6 +225,8 @@ abstract class AccountBrowserActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        closeReceiver?.let { runCatching { unregisterReceiver(it) } }
+        closeReceiver = null
         // Closing this screen/APK must not disturb the account's saved
         // proxy/tunnel settings: cancel only this process's pending
         // retry timer, keep settings on disk untouched for restore.
@@ -453,83 +480,140 @@ abstract class AccountBrowserActivity : ComponentActivity() {
 
     @Composable
     private fun NetworkBar(refresh: () -> Unit) {
+        var expanded by remember { androidx.compose.runtime.mutableStateOf(false) }
+        var confirmEmergencyDialog by remember {
+            androidx.compose.runtime.mutableStateOf(false)
+        }
         Column(
             modifier = Modifier.fillMaxWidth().background(Panel)
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    "JARINGAN AKUN INI · LANE ${AccountLanes.letterForLane(lane)} " +
-                        "127.0.0.1:${AccountLanes.portForLane(lane)}",
-                    color = Muted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                )
-                Spacer(Modifier.width(8.dp))
-                ModeChip("Direkt", AccountNetworkMode.NORMAL, refresh)
-                ModeChip("Lokal", AccountNetworkMode.LOCAL_PROXY, refresh)
-                ModeChip("Upstream", AccountNetworkMode.PROXY, refresh)
-                ModeChip("Tunnel", AccountNetworkMode.TUNNEL, refresh)
-                TextButton(onClick = {
-                    control.setAutoReconnect(!control.autoReconnect)
-                    persistSettings()
-                    refresh()
-                }) {
-                    Text(
-                        if (control.autoReconnect) {
-                            "Auto-reconnect: ON"
-                        } else {
-                            "Auto-reconnect: OFF"
-                        },
-                        color = if (control.autoReconnect) Amber else Muted,
-                        fontSize = 12.sp,
-                    )
-                }
-            }
-            Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     control.statusLabel(),
                     color = Amber,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
+                    fontSize = 11.sp,
+                    maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
-                if (control.state == AccountNetworkState.Off) {
-                    TextButton(onClick = {
-                        control.switchOn()
-                        syncNetwork(refresh)
-                    }) { Text("Nyalakan", color = Amber) }
-                } else if (
-                    control.state != AccountNetworkState.EmergencyDisconnected
-                ) {
-                    TextButton(onClick = {
-                        control.switchOff()
-                        syncNetwork(refresh)
-                    }) { Text("Matikan", color = Muted) }
-                }
                 if (control.state == AccountNetworkState.EmergencyDisconnected) {
                     TextButton(onClick = {
                         control.rearm()
                         syncNetwork(refresh)
-                    }) { Text("Aktifkan lagi", color = Amber) }
-                } else {
+                    }) { Text("Aktifkan lagi", color = Amber, fontSize = 12.sp) }
+                }
+                TextButton(onClick = { expanded = !expanded }) {
+                    Text(
+                        if (expanded) "Tutup" else "Jaringan",
+                        color = Muted,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+            if (expanded) {
+                Text(
+                    "LANE ${AccountLanes.letterForLane(lane)} " +
+                        "127.0.0.1:${AccountLanes.portForLane(lane)} · " +
+                        "pengaturan akun ini saja",
+                    color = Muted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ModeChip("Direkt", AccountNetworkMode.NORMAL, refresh)
+                    ModeChip("Lokal", AccountNetworkMode.LOCAL_PROXY, refresh)
+                    ModeChip("Upstream", AccountNetworkMode.PROXY, refresh)
+                    ModeChip("Tunnel", AccountNetworkMode.TUNNEL, refresh)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (control.state == AccountNetworkState.Off) {
+                        TextButton(onClick = {
+                            control.switchOn()
+                            syncNetwork(refresh)
+                        }) { Text("Nyalakan", color = Amber) }
+                    } else if (
+                        control.state != AccountNetworkState.EmergencyDisconnected
+                    ) {
+                        TextButton(onClick = {
+                            control.switchOff()
+                            syncNetwork(refresh)
+                        }) { Text("Matikan", color = Muted) }
+                    }
                     TextButton(onClick = {
-                        // Per-account emergency disconnect: stop this page,
-                        // drop this process's proxy override, fail closed.
-                        control.emergencyDisconnect()
+                        control.setAutoReconnect(!control.autoReconnect)
                         persistSettings()
-                        stopForwarder(emergency = true)
-                        webView?.let { holdPage(it) }
-                        clearProxy { refresh() }
                         refresh()
-                    }) { Text("Emergency Disconnect", color = Danger) }
+                    }) {
+                        Text(
+                            if (control.autoReconnect) {
+                                "Auto-reconnect: ON"
+                            } else {
+                                "Auto-reconnect: OFF"
+                            },
+                            color = if (control.autoReconnect) Amber else Muted,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    if (
+                        control.state != AccountNetworkState.EmergencyDisconnected
+                    ) {
+                        TextButton(onClick = {
+                            // Guard against accidental taps: emergency
+                            // disconnect asks first (owner can disable
+                            // the confirmation in Pengaturan).
+                            if (confirmEmergency) {
+                                confirmEmergencyDialog = true
+                            } else {
+                                doEmergencyDisconnect(refresh)
+                            }
+                        }) {
+                            Text(
+                                "Emergency Disconnect",
+                                color = Danger,
+                                fontSize = 12.sp,
+                            )
+                        }
+                    }
                 }
             }
         }
+        if (confirmEmergencyDialog) {
+            AlertDialog(
+                onDismissRequest = { confirmEmergencyDialog = false },
+                title = { Text("Putus darurat akun ini?") },
+                text = {
+                    Text(
+                        "Halaman ${account.displayName} ditahan sampai kamu " +
+                            "menekan Aktifkan lagi. Akun lain tidak terpengaruh."
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        confirmEmergencyDialog = false
+                        doEmergencyDisconnect(refresh)
+                    }) { Text("Putus darurat", color = Danger) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { confirmEmergencyDialog = false }) {
+                        Text("Batal")
+                    }
+                },
+            )
+        }
+    }
+
+    private fun doEmergencyDisconnect(refresh: () -> Unit) {
+        control.emergencyDisconnect()
+        persistSettings()
+        stopForwarder(emergency = true)
+        webView?.let { holdPage(it) }
+        clearProxy { refresh() }
+        refresh()
     }
 
     @Composable
@@ -580,6 +664,8 @@ abstract class AccountBrowserActivity : ComponentActivity() {
         private const val EXTRA_CARD_AUTO_RECONNECT = "card_auto_reconnect"
         private const val EXTRA_CARD_EMERGENCY = "card_emergency"
         private const val EXTRA_CARD_UPDATED_AT = "card_updated_at"
+        private const val EXTRA_CONFIRM_EMERGENCY = "confirm_emergency"
+        const val ACTION_CLOSE_SESSION = "id.vamos.agent.CLOSE_SESSION"
 
         private fun slotClass(accountId: String): Class<*> =
             if (BrowserSlots.slotFor(accountId) == 0) {
@@ -597,7 +683,9 @@ abstract class AccountBrowserActivity : ComponentActivity() {
             account: MuseAccount,
             proxyConfig: ProxyConfig?,
             cardSettings: AccountNetworkSettings? = null,
+            confirmEmergency: Boolean = true,
         ): Intent = Intent(context, slotClass(account.id)).apply {
+            putExtra(EXTRA_CONFIRM_EMERGENCY, confirmEmergency)
             putExtra(EXTRA_ACCOUNT_ID, account.id)
             putExtra(EXTRA_DISPLAY_NAME, account.displayName)
             putExtra(EXTRA_TASK_LABEL, account.taskLabel)
@@ -624,6 +712,18 @@ abstract class AccountBrowserActivity : ComponentActivity() {
                 putExtra(EXTRA_PROXY_USERNAME, proxyConfig.username)
                 putExtra(EXTRA_PROXY_REGION, proxyConfig.regionLabel)
             }
+        }
+
+        /**
+         * Ask this account's browser screen (if open) to close. The
+         * saved login session/profile is not touched.
+         */
+        fun closeSession(context: Context, account: MuseAccount) {
+            context.sendBroadcast(
+                Intent(ACTION_CLOSE_SESSION)
+                    .setPackage(context.packageName)
+                    .putExtra(EXTRA_ACCOUNT_ID, account.id)
+            )
         }
 
         /** Delete the account's profile inside its own browser process. */

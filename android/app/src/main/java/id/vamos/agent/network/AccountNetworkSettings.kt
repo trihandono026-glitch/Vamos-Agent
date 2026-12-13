@@ -30,10 +30,35 @@ data class AccountNetworkSettings(
 }
 
 /**
+ * Settings a brand-new account starts with: direct connection, network
+ * on, auto-reconnect on, and NEVER emergency-disconnected. Stamped with
+ * the creation time so it wins any merge against a stale slot-store
+ * entry — a new account must open straight to the login page
+ * (bug reported 13 Dec 2026: first open was held by emergency
+ * disconnect the owner never pressed).
+ */
+fun freshAccountNetworkSettings(
+    accountId: String,
+    lane: Int,
+    nowMillis: Long,
+): AccountNetworkSettings = AccountNetworkSettings(
+    accountId = accountId,
+    mode = AccountNetworkMode.NORMAL,
+    networkOn = true,
+    autoReconnect = true,
+    emergencyDisconnected = false,
+    updatedAtMillis = nowMillis,
+    lane = lane,
+)
+
+/**
  * Newer desired settings win between the account-card store (main
  * process) and the browser-slot store, so a change made in either place
- * is the one restored. Equal timestamps: emergency latch wins (fail
- * closed). Runtime claims are never merged — only desired settings.
+ * is the one restored. Equal timestamps: the emergency latch wins (fail
+ * closed) — but only when both sides were actually stamped by an owner
+ * action (updatedAtMillis > 0). An unstamped default must never let a
+ * stale latch hold a brand-new account. Runtime claims are never
+ * merged — only desired settings.
  */
 fun mergeAccountNetworkSettings(
     a: AccountNetworkSettings?,
@@ -43,6 +68,8 @@ fun mergeAccountNetworkSettings(
     b == null -> a
     a.updatedAtMillis > b.updatedAtMillis -> a
     b.updatedAtMillis > a.updatedAtMillis -> b
+    a.updatedAtMillis == 0L && a.emergencyDisconnected && !b.emergencyDisconnected -> b
+    a.updatedAtMillis == 0L && b.emergencyDisconnected && !a.emergencyDisconnected -> a
     a.emergencyDisconnected -> a
     else -> b
 }

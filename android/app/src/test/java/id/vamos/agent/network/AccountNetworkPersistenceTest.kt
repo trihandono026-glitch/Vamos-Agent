@@ -167,4 +167,42 @@ class AccountNetworkPersistenceTest {
         assertEquals(AccountNetworkMode.NORMAL, c.mode)
         assertEquals(AccountNetworkState.Normal, c.state)
     }
+
+    @Test
+    fun `brand new account never starts emergency disconnected`() {
+        // Bug 13 Dec 2026: first open of a new account was held by an
+        // emergency disconnect the owner never pressed.
+        val fresh = freshAccountNetworkSettings("new", lane = 0, nowMillis = 1_000L)
+        assertEquals(false, fresh.emergencyDisconnected)
+        assertEquals(true, fresh.networkOn)
+        assertEquals(AccountNetworkMode.NORMAL, fresh.mode)
+        val c = control("new", restored = fresh)
+        assertEquals(AccountNetworkState.Normal, c.state)
+        assertEquals(true, c.mayLoadPage)
+    }
+
+    @Test
+    fun `fresh settings win merge against stale emergency latch`() {
+        val fresh = freshAccountNetworkSettings("new", lane = 0, nowMillis = 2_000L)
+        val staleLatch = AccountNetworkSettings(
+            accountId = "new",
+            emergencyDisconnected = true,
+            updatedAtMillis = 1_000L,
+        )
+        assertEquals(fresh, mergeAccountNetworkSettings(fresh, staleLatch))
+        assertEquals(fresh, mergeAccountNetworkSettings(staleLatch, fresh))
+    }
+
+    @Test
+    fun `unstamped default never lets stale latch hold new account`() {
+        val unstamped = AccountNetworkSettings(accountId = "new")
+        val staleLatch = AccountNetworkSettings(
+            accountId = "new",
+            emergencyDisconnected = true,
+        )
+        val merged = mergeAccountNetworkSettings(unstamped, staleLatch)
+        assertEquals(false, merged?.emergencyDisconnected)
+        val mergedReverse = mergeAccountNetworkSettings(staleLatch, unstamped)
+        assertEquals(false, mergedReverse?.emergencyDisconnected)
+    }
 }
