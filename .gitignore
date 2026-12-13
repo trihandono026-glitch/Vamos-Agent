@@ -1,0 +1,33 @@
+# Rahasia & lingkungan lokal — jangan pernah commit token asli
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+service-account*.json
+
+# Dependensi & build
+node_modules/
+dist/
+build/
+.next/
+out/
+coverage/
+*.log
+
+# Android (tahap nanti)
+android/app/build/
+android/.gradle/
+*.apk
+*.aab
+local.properties
+keystore.properties
+*.jks
+*.keystore
+
+# Sistem operasi & editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
