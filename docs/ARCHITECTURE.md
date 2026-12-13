@@ -28,3 +28,12 @@ Prinsip orkestrasi: setiap provider punya adapter sendiri; bila koneksi ke seora
 - Panel VPN/proxy menyimpan konfigurasi (region, protokol, profil, host/port/username proxy), tetapi tunnel VPN/proxy **belum aktif dan belum terverifikasi**; halaman web tidak menjalankan koneksi VPN sungguhan.
 - Relay ke ChatGPT dan Gemini dilakukan Muse lewat browser pada sesi yang sudah login, **bukan lewat API**. Tidak ada API key provider yang tersambung.
 - Format web dulu; APK Android menyusul bila web terbukti kepakai (lihat `docs/ANDROID-ROADMAP.md`).
+
+## P1 Discussion Orchestrator (13 Desember 2026)
+- `shared/types/orchestration.ts` — RunStatus, TaskStatus, RelayTask (idempotencyKey), ProviderResponse.
+- `shared/types/provider.ts` — DispatchResult, ProviderAdapter.
+- `shared/types/events.ts` — jejak audit orkestrasi.
+- `server/orchestration/` — policy (kritik silang 1 putaran, batas peserta/respons/timeout), state machine (pending_relay tidak boleh langsung received), store interface + in-memory, DiscussionOrchestrator.
+- `server/providers/relay/manual-relay.ts` — ManualRelayAdapter; available() berarti antrean relay tersedia, bukan sesi login provider terverifikasi.
+- `tests/unit/orchestration.test.ts` — 5 unit test lulus lokal (node --test).
+- Status jujur: fondasi spesifikasi, belum terhubung UI; backend berjalan masih runtime Muse; relay ChatGPT/Gemini via browser oleh Muse, bukan API.
