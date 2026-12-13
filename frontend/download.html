@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Download Vamos Agent (APK debug)</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#101418;color:#f2f0e9;margin:0;padding:24px;line-height:1.5}
+.card{max-width:520px;margin:40px auto;background:#1a2027;border:1px solid #2c353f;border-radius:16px;padding:24px}
+h1{font-size:22px;margin:0 0 8px}
+button{background:#f5b942;color:#14100a;border:0;border-radius:12px;padding:14px 20px;font-size:17px;font-weight:700;width:100%}
+button:disabled{opacity:.5}
+small{color:#aab4bf;word-break:break-all}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>Vamos Agent 0.1.0 (debug)</h1>
+<p>Tekan tombol untuk download APK (9,2 MB). Setelah terdownload, buka file <b>Vamos-Agent-debug.apk</b>, izinkan install dari sumber ini bila diminta, lalu tekan Install. Uji pakai akun cadangan dulu.</p>
+<button id="dl">Download APK</button>
+<p id="status"></p>
+<p><small>SHA-256: 92d8a09dc82cb39a6291acfee4427a243f1c13de049bf7cea6cd1b06ae405127</small></p>
+</div>
+<script>
+document.getElementById('dl').addEventListener('click', async () => {
+  const btn = document.getElementById('dl');
+  const status = document.getElementById('status');
+  btn.disabled = true;
+  status.textContent = 'Mengunduh dan merakit APK...';
+  try {
+    const parts = ['aa', 'ab', 'ac', 'ad'];
+    let b64 = '';
+    for (const p of parts) {
+      const res = await fetch('vamos-agent-debug.apk.b64.part-' + p);
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      b64 += (await res.text()).replace(/\s+/g, '');
+    }
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], {type: 'application/vnd.android.package-archive'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'Vamos-Agent-debug.apk';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    status.textContent = 'Selesai. Buka file Vamos-Agent-debug.apk dari notifikasi download untuk install.';
+  } catch (e) {
+    status.textContent = 'Gagal: ' + e.message + '. Coba lagi dengan koneksi stabil.';
+  }
+  btn.disabled = false;
+});
+</script>
+</body>
+</html>
