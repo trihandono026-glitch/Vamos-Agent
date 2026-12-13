@@ -78,3 +78,13 @@ Kalau Vamos Agent terbukti okey, rencananya dijual. Aturan jujur: validasi pasar
 - `frontend/storage.js` skema v3: validasi relasi assignment/run/task + penolakan kredensial pada simpan/impor; IndexedDB per browser.
 - Jujur GitHub Pages: hosting **statis** dari repo public — tanpa backend, tanpa database bersama, tanpa sinkronisasi antar-perangkat, tanpa real-time/API; data hanya di IndexedDB browser masing-masing (ekspor JSON untuk pindah), relay tetap manual GM via browser, sesi akun Muse lain tidak tertampung, tunnel VPN/proxy belum aktif/terverifikasi. Siapa pun bisa membuka URL dan membaca kode repo public; jangan taruh data pribadi/kredensial di repo.
 - Test: `tests/unit/persistence.test.ts` (3) + `tests/integration/gm-control.test.js` (4); total 47 test lulus lokal.
+
+## Product Reset — pengelola akun simple (13 Desember 2026)
+Keputusan Awang: wajah produk adalah pengelola akun Muse simple seperti kebutuhan
+sehari-hari (daftar akun, ketuk masuk, tidak pindah aplikasi), dengan identitas dan
+pengalaman orisinal Vamos — tidak meniru muse-multi. Fondasi P1-P6 (registry, dispatch,
+persistensi) turun menjadi lapisan GM tersembunyi. Detail, pemangkasan UI, diferensiasi,
+dan gerbang isolasi profil: `docs/PRODUCT-RESET.md`. Implementasi Android minimal di
+`android/` (Kotlin+Compose+ProfileStore, gerbang MULTI_PROFILE menolak fallback profil
+bersama, kuota jujur belum tersedia); APK belum dibangun di VM tanpa Java/Android SDK.
+Rencana dijual bila cocok, hanya setelah Awang menyetujui.

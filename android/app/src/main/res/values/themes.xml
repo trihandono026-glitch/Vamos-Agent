@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Original Vamos identity: deep ink background, amber signal accent. -->
+    <style name="Theme.VamosAgent" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0D1420</item>
+        <item name="android:statusBarColor">#0D1420</item>
+        <item name="android:navigationBarColor">#0D1420</item>
+        <item name="android:colorAccent">#F5A623</item>
+    </style>
+</resources>

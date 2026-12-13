@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Vamos mark: amber "V" track converging to a signal dot on ink.
+     Drawn for this project; not copied from any other app. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M28,30 L54,78 L80,30 L68,30 L54,58 L40,30 Z"
+        android:fillColor="#F5A623" />
+    <path
+        android:pathData="M54,84 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0"
+        android:fillColor="#E8EEF6" />
+</vector>

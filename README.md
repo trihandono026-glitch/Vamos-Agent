@@ -1,6 +1,6 @@
 # Vamos Agent
 
-MUSE AI WAR ROOM — Multi-Agent Command Center untuk project Awang.
+Pengelola akun Muse yang simple (pivot 13 Desember 2026, lihat `docs/PRODUCT-RESET.md`): satu layar daftar akun, ketuk untuk masuk, profil WebView terisolasi per akun, lapisan GM/broadcast tersembunyi di belakang. Fondasi War Room web tetap ada sebagai lapisan kerja GM.
 
 ## Tim
 - **Awang** — CEO/product owner, keputusan fitur dan persetujuan rilis
@@ -27,8 +27,9 @@ Keputusan strategis wajib cross-check: analisis ChatGPT dan Gemini independen, l
 - `server/decisions/` — Decision Engine TACP P2: builder deterministik dari evidence, validator, store + ekspor/impor JSON
 - `shared/types/evidence.ts`, `shared/types/decision.ts` — Evidence dan status persetujuan manusia
 - `server/dispatch/persistence.ts` + `shared/types/persistence.ts` — P6.1 snapshot orkestrasi persisten: ekspor/impor tervalidasi relasi, pemulihan antrean setelah reload, pembatalan tidak menghapus riwayat, tanpa kredensial
-- `tests/` — 47 test: unit P1/P2/P4.1/P5/P6.1 + integrasi frontend P3/P6.2 (diskusi→relay→keputusan, Panel GM→assignment→inbox→laporan, migrasi, corrupt/invalid/duplicate)
-- `android/` — disiapkan untuk APK tahap berikutnya
+- `tests/` — 52 test: unit P1/P2/P4.1/P5/P6.1 + integrasi frontend P3/P6.2 + QC statis Android (gerbang isolasi, manifest minim, kuota jujur)
+- `android/` — proyek Android minimal Kotlin+Compose+AndroidX WebKit ProfileStore: kartu/daftar akun simple, WebView per profil terisolasi dengan gerbang MULTI_PROFILE, monitor RAM/sesi, kuota jujur belum tersedia; desain orisinal Vamos. APK belum dibangun di VM (tanpa Java/Android SDK), instruksi build di `android/README.md`
+- `docs/PRODUCT-RESET.md` — arah baru simple, pemangkasan UI, diferensiasi vs muse-multi (tidak meniru), gerbang isolasi profil, gerbang sebelum dijual
 - `.env.example` — contoh nama variabel konfigurasi, tanpa token asli
 
 ## Status jujur (13 Desember 2026)
@@ -40,7 +41,7 @@ Keputusan strategis wajib cross-check: analisis ChatGPT dan Gemini independen, l
 - Format web dulu, APK menyusul bila terbukti kepakai.
 
 ## Model kerja + rencana jual
-Awang menentukan tugas 4 akun Muse (A/B/C/D), Muse GM broadcast dan menangani semuanya saat Awang off, kerjasama Muse x ChatGPT inisiatif tinggi tanpa disuruh. Fase P4-P8 di `docs/ARCHITECTURE.md`. Kalau terbukti okey produk ini rencananya dijual: validasi pasar menyusul, janji hanya fitur terbukti.
+Awang menentukan tugas 4 akun Muse (A/B/C/D), Muse GM broadcast dan menangani semuanya saat Awang off, kerjasama Muse x ChatGPT inisiatif tinggi tanpa disuruh. Fase P4-P8 di `docs/ARCHITECTURE.md`. Produk simple pengelola akun ini rencananya dijual bila cocok, hanya setelah Awang menyetujui: validasi pasar menyusul, janji hanya fitur terbukti, belum dijual sekarang.
 
 ## Prinsip Zero-Cost First
 Semua dibangun tanpa modal: tanpa API berbayar, tanpa server/database berbayar. Penyimpanan lokal (in-memory untuk test, IndexedDB untuk browser), relay ChatGPT/Gemini via browser, ekspor/impor JSON untuk backup. Fitur berbayar hanya bila Awang menyetujui eksplisit.
