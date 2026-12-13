@@ -337,36 +337,17 @@ private val QUOTA_SYNC_JS = """
     return null;
   }
 
-  // Candidate action ids from a chunk that mentions the action, nearest
-  // to the name first. The compiled reference can sit far from the name,
-  // and the settings chunk holds several actions, so try them in order.
-  function candidateIds(txt) {
-    if (!txt) return [];
-    // The compiled chunk may not contain the literal action name; the
-    // settings/subscription chunk still carries marker strings. Score
-    // ids by distance to the nearest marker, best marker first.
-    // No endpoint guessing: only chunks naming the exact action or
-    // its payload fields yield candidates. Visible-page text scrape
-    // (settings dialog) is the primary, proven source.
-    var markers = ['fetchSubscriptionAction', 'percentUsed', 'topupBalance'];
-    var anchor = -1;
-    for (var i = 0; i < markers.length; i++) {
-      var at = txt.indexOf(markers[i]);
-      if (at !== -1) { anchor = at; break; }
-    }
-    if (anchor === -1) return [];
-    var re = /["']([0-9a-f]{40,42})["']/g;
-    var found = [];
-    var m;
-    while ((m = re.exec(txt)) !== null) {
-      found.push({ id: m[1], dist: Math.abs(m.index - anchor) });
-    }
-    found.sort(function (a, b) { return a.dist - b.dist; });
-    var ids = [];
-    found.forEach(function (f) {
-      if (ids.indexOf(f.id) === -1 && ids.length < 12) ids.push(f.id);
-    });
-    return ids;
+  // Exact action id, the proven muse-multi/CodexBar pattern: the
+  // compiled settings chunk holds
+  // createServerReference("<id>", ..., "fetchSubscriptionAction"),
+  // so the id sits immediately before the action name. The old
+  // nearest-hex-to-marker scan stopped at the first chunk mentioning
+  // percentUsed and tried unrelated ids, never reaching the settings
+  // chunk -- that is why quota never read on awang's phone.
+  function exactActionId(txt) {
+    if (!txt) return null;
+    var m = txt.match(/["']([0-9a-f]{40,42})["'][^;\n]{0,200}"fetchSubscriptionAction"/);
+    return m ? m[1] : null;
   }
 
   function chunkUrlsFromText(txt) {
@@ -411,8 +392,8 @@ private val QUOTA_SYNC_JS = """
       return Promise.all(slice.map(function (u) { return fetchText(u, 6000); }))
         .then(function (texts) {
           for (var j = 0; j < texts.length; j++) {
-            var ids = candidateIds(texts[j]);
-            if (ids.length) return { ids: ids, refs: refs };
+            var id = exactActionId(texts[j]);
+            if (id) return { ids: [id], refs: refs };
             chunkUrlsFromText(texts[j]).forEach(function (r) {
               if (!seen[r]) { seen[r] = 1; refs.push(r); }
             });
@@ -490,6 +471,37 @@ private val QUOTA_SYNC_JS = """
     return chain;
   }
 
+  // Intercept the page's own fetch responses (muse-multi does this):
+  // when the user opens Muse Settings, the page itself calls
+  // fetchSubscriptionAction and the RSC response carries the quota.
+  // Cloning that response reads quota with zero guessing.
+  if (!window.__vamosQuotaFetchWrapped && window.fetch) {
+    window.__vamosQuotaFetchWrapped = true;
+    var rawFetch = window.fetch.bind(window);
+    window.__vamosRawFetch = rawFetch;
+    window.fetch = function () {
+      var p = rawFetch.apply(window, arguments);
+      try {
+        p.then(function (res) {
+          try {
+            if (!res || !res.clone) return;
+            var ct = '';
+            try { ct = res.headers.get('content-type') || ''; } catch (e) {}
+            if (ct.indexOf('text/x-component') === -1) return;
+            res.clone().text().then(function (t) {
+              if (t && t.indexOf('subscription') !== -1 &&
+                  t.indexOf('percentUsed') !== -1) {
+                var q = quotaFromRscText(t);
+                if (q) done(q, null);
+              }
+            }).catch(function () {});
+          } catch (e) {}
+        }).catch(function () {});
+      } catch (e) {}
+      return p;
+    };
+  }
+
   if (!window.__vamosQuotaObserver && typeof MutationObserver !== 'undefined') {
     window.__vamosQuotaObserver = true;
     var pending = null;
@@ -525,6 +537,10 @@ private val QUOTA_SYNC_JS = """
     }
     try { localStorage.removeItem('vamosQuotaActionId'); } catch (e) {}
     return discoverActionIds().then(function (ids) {
+      // Last resort: the fallback action id muse-multi ships. It
+      // rotates per deploy, so discovery above stays primary; a stale
+      // fallback simply fails the POST and the error shows honestly.
+      if (!ids.length) ids = ['406cd44441421b58cea8309747129141947de9f499'];
       if (!ids.length) {
         fail('Kuota belum terbaca — sumber kuota muse.ai tidak ketemu. ' +
           'Buka akun yang sudah login dan tunggu beberapa detik.');

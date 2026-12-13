@@ -172,7 +172,19 @@ object VamosVpn {
         val code = COUNTRIES.firstOrNull { it.first == country }?.second
         var lastProgress = 0
         var lastRoute = Route.OBFS4
-        for (route in Route.entries) {
+        // Last route that actually connected goes first: on a network
+        // where obfs4 is blocked but direct works (or vice versa),
+        // retrying the known-good route first is the fastest connect.
+        val prefs = app.getSharedPreferences("vamos_vpn", Context.MODE_PRIVATE)
+        val lastGood = runCatching {
+            Route.valueOf(prefs.getString("last_good_route", "") ?: "")
+        }.getOrNull()
+        val routes = if (lastGood != null) {
+            listOf(lastGood) + Route.entries.filter { it != lastGood }
+        } else {
+            Route.entries.toList()
+        }
+        for (route in routes) {
             if (generation.get() != gen) return
             lastRoute = route
             detail = "menghubungkan… ${route.label}"
@@ -182,6 +194,9 @@ object VamosVpn {
             }.getOrDefault(-1)
             if (generation.get() != gen) return
             if (progress >= 100) {
+                runCatching {
+                    prefs.edit().putString("last_good_route", route.name).apply()
+                }
                 // Bootstrap done = tunnel up. Report CONNECTED now;
                 // exit-IP probe runs in background and fills exitIp
                 // when it lands. Waiting up to 60s for an echo host
