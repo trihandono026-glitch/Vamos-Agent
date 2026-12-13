@@ -13,7 +13,7 @@
     <div class="logo" aria-hidden="true">V</div>
     <div>
       <h1>Vamos Agent</h1>
-      <p>10 peserta · relay manual via Muse · IndexedDB lokal</p>
+      <p>4 akun Muse A/B/C/D · Awang menentukan tugas · Muse GM broadcast · relay manual</p>
     </div>
   </div>
   <span class="badge badge-warn" title="Frontend statis mandiri; bukan koneksi API live">STATIS · RELAY MANUAL</span>
@@ -27,7 +27,8 @@
 </section>
 
 <nav class="tabs" role="tablist" aria-label="Bagian War Room">
-  <button role="tab" data-tab="diskusi" class="active">Diskusi</button>
+  <button role="tab" data-tab="akun" class="active">Akun &amp; GM</button>
+  <button role="tab" data-tab="diskusi">Diskusi</button>
   <button role="tab" data-tab="tim">Tim</button>
   <button role="tab" data-tab="project">Project</button>
   <button role="tab" data-tab="keputusan">Keputusan</button>
@@ -35,7 +36,35 @@
 </nav>
 
 <main>
-  <section id="tab-diskusi" class="panel active">
+  <section id="tab-akun" class="panel active">
+    <div class="card" id="gm-panel"></div>
+    <p class="note">Model final: Awang menentukan tugas akun A/B/C/D (akun tidak
+    tahu tugasnya dari awal), Muse GM broadcast tugasnya, Awang off GM tetap
+    handle antrean. Jujur: sesi akun Muse lain tidak tertampung di web ini —
+    broadcast masuk <strong>antrean relay manual GM</strong>, bukan terkirim
+    otomatis dan bukan real-time. Data tersimpan IndexedDB lokal.</p>
+    <form class="compose" id="broadcast-form">
+      <label>Broadcast GM ke
+        <select id="broadcast-target">
+          <option value="semua">Semua akun (A+B+C+D)</option>
+          <option value="akun-a">Akun A saja</option>
+          <option value="akun-b">Akun B saja</option>
+          <option value="akun-c">Akun C saja</option>
+          <option value="akun-d">Akun D saja</option>
+        </select></label>
+      <label>Isi broadcast / tugas
+        <textarea id="broadcast-message" rows="3" required
+          placeholder="Tulis tugas yang GM broadcast ke akun tujuan…"></textarea></label>
+      <button type="submit" class="primary">Broadcast · masuk antrean relay GM</button>
+      <span id="broadcast-status" class="saved" role="status"></span>
+    </form>
+    <h2>Kartu 4 akun Muse</h2>
+    <div class="grid" id="accounts"></div>
+    <h2>Antrean broadcast GM</h2>
+    <div class="grid" id="broadcast-queue"></div>
+  </section>
+
+  <section id="tab-diskusi" class="panel">
     <div class="channels" id="channels" aria-label="Channel diskusi"></div>
     <p class="note">Pesan dan tugas relay tersimpan lokal di browser ini
     (IndexedDB; migrasi aman dari localStorage lama). Instruksi membuat run

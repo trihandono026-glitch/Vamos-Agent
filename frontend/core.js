@@ -323,10 +323,100 @@
     return msg;
   }
 
+
+  /* --- Model final Awang: 4 akun Muse A/B/C/D ---
+   * Awang menentukan tugas tiap akun (bukan akun yang tahu dari awal),
+   * Muse GM broadcast tugas ke akun tujuan/semua, Awang off GM tetap
+   * handle antrean. Jujur: sesi akun lain tidak tertampung di web ini;
+   * broadcast masuk antrean relay manual GM, bukan terkirim otomatis. */
+  const ACCOUNT_DEFS = [
+    ["akun-a", "A", "Muse Account A", "#d4af5f"],
+    ["akun-b", "B", "Muse Account B", "#2dd4bf"],
+    ["akun-c", "C", "Muse Account C", "#7dd3fc"],
+    ["akun-d", "D", "Muse Account D", "#c4b5fd"],
+  ];
+  const ACCOUNT_STATUSES = ["belum_ditentukan", "antre_broadcast", "berjalan", "menunggu_awang", "selesai"];
+  const BROADCAST_STATUSES = ["antre_relay_gm", "diteruskan", "selesai"];
+  function defaultAccounts() {
+    return ACCOUNT_DEFS.map(([id, label, name, color]) => ({
+      id, label, name, color, task: "", status: "belum_ditentukan", updatedAt: nowISO(),
+    }));
+  }
+  function defaultGm() {
+    return { name: "Muse GM", awangOnline: true,
+      note: "Awang menentukan tugas A/B/C/D; GM broadcast dan handle antrean saat Awang off.",
+      updatedAt: nowISO() };
+  }
+  /* Lengkapi state lama: 4 kartu akun + panel GM selalu ada, data lama utuh. */
+  function ensureAccounts(state) {
+    if (!Array.isArray(state.accounts)) state.accounts = [];
+    for (const def of defaultAccounts())
+      if (!state.accounts.some((a) => a.id === def.id)) state.accounts.push(def);
+    state.accounts.sort((a, b) => a.label.localeCompare(b.label));
+    if (!Array.isArray(state.broadcasts)) state.broadcasts = [];
+    if (!state.gm || typeof state.gm !== "object") state.gm = defaultGm();
+    return state;
+  }
+  function setAccountTask(state, accountId, task, status) {
+    ensureAccounts(state);
+    const acc = state.accounts.find((a) => a.id === accountId);
+    if (!acc) throw new Error("Akun tidak dikenal: " + accountId);
+    if (status !== undefined && !ACCOUNT_STATUSES.includes(status))
+      throw new Error("Status akun tidak dikenal: " + status);
+    acc.task = String(task || "").trim();
+    acc.status = status || (acc.task ? "antre_broadcast" : "belum_ditentukan");
+    acc.updatedAt = nowISO();
+    return clone(acc);
+  }
+  /* Broadcast GM: target "semua" atau satu akun; masuk antrean relay GM. */
+  function createBroadcast(state, input) {
+    ensureAccounts(state);
+    const message = String((input && input.message) || "").trim();
+    if (!message) throw new Error("Broadcast kosong ditolak");
+    const target = input.target || "semua";
+    const accountIds = target === "semua"
+      ? state.accounts.map((a) => a.id)
+      : [target];
+    if (accountIds.some((id) => !state.accounts.some((a) => a.id === id)))
+      throw new Error("Target broadcast tidak dikenal: " + target);
+    const broadcast = { id: nextId("bc"), target, accountIds, message,
+      status: "antre_relay_gm", createdAt: nowISO() };
+    state.broadcasts.push(broadcast);
+    for (const id of accountIds) {
+      const acc = state.accounts.find((a) => a.id === id);
+      if (acc.status === "belum_ditentukan" || acc.status === "selesai")
+        acc.status = "antre_broadcast";
+      acc.updatedAt = nowISO();
+    }
+    state.messages.push({ id: nextId("msg"), channel: "Vamos Agent", who: "Muse GM",
+      to: accountIds.map((id) => "Akun " + id.slice(-1).toUpperCase()).join(", "),
+      text: message, at: broadcast.createdAt, status: "broadcast · antre relay GM" });
+    return clone(broadcast);
+  }
+  function setBroadcastStatus(state, broadcastId, status) {
+    ensureAccounts(state);
+    if (!BROADCAST_STATUSES.includes(status))
+      throw new Error("Status broadcast tidak dikenal: " + status);
+    const b = state.broadcasts.find((x) => x.id === broadcastId);
+    if (!b) throw new Error("Broadcast tidak ditemukan: " + broadcastId);
+    b.status = status; b.updatedAt = nowISO();
+    return clone(b);
+  }
+  function accountTaskSummary(state) {
+    ensureAccounts(state);
+    return state.accounts.map((a) => ({
+      id: a.id, label: a.label, task: a.task, status: a.status,
+      queuedBroadcasts: state.broadcasts.filter((b) =>
+        b.accountIds.includes(a.id) && b.status === "antre_relay_gm").length,
+    }));
+  }
+
   const api = { DEFAULT_POLICY, validatePolicy, canTransition, assertTransition,
     StateOrchestrationStore, ManualRelayAdapter, DiscussionOrchestrator,
     EVIDENCE_TYPES, createEvidence, buildDecision, validateDecision,
-    approveDecision, saveDecision, addEvidence, saveResponseMessage, nextId };
+    approveDecision, saveDecision, addEvidence, saveResponseMessage, nextId,
+    ACCOUNT_DEFS, ACCOUNT_STATUSES, BROADCAST_STATUSES, defaultAccounts, defaultGm,
+    ensureAccounts, setAccountTask, createBroadcast, setBroadcastStatus, accountTaskSummary };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.VamosCore = api;
 })(typeof window !== "undefined" ? window : globalThis);

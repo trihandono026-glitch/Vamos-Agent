@@ -94,6 +94,79 @@ function renderQueue() {
   $("#response-task").innerHTML = open.map((t) =>
     `<option value="${esc(t.id)}">${esc(nameOf(t.participantId))} · putaran ${t.round} · ${esc(t.status)}</option>`).join("");
 }
+
+const ACCOUNT_STATUS_LABEL = { belum_ditentukan: "belum ditentukan Awang",
+  antre_broadcast: "antre broadcast GM", berjalan: "berjalan",
+  menunggu_awang: "menunggu Awang", selesai: "selesai" };
+function renderAccounts() {
+  VamosCore.ensureAccounts(state);
+  const gm = state.gm;
+  const queued = state.broadcasts.filter((b) => b.status === "antre_relay_gm").length;
+  $("#gm-panel").innerHTML = `
+    <h2>Panel GM — Muse GM</h2>
+    <p>${esc(gm.note)}</p>
+    <p><span class="tag ${gm.awangOnline ? "teal" : "gold"}">${gm.awangOnline ? "Awang online" : "Awang off · GM handle semua"}</span>
+    <span class="tag gold">${queued} broadcast antre relay</span>
+    <span class="tag">relay manual · bukan real-time</span></p>
+    <div class="row"><button type="button" id="gm-toggle">${gm.awangOnline ? "Awang off — GM handle" : "Awang kembali online"}</button></div>`;
+  $("#gm-toggle").addEventListener("click", async () => {
+    state.gm.awangOnline = !state.gm.awangOnline;
+    state.gm.updatedAt = new Date().toISOString();
+    await save(); renderAccounts();
+  });
+  const summary = VamosCore.accountTaskSummary(state);
+  $("#accounts").innerHTML = state.accounts.map((a) => {
+    const q = summary.find((x) => x.id === a.id).queuedBroadcasts;
+    return `<div class="card">
+      <div class="person"><div class="avatar" style="background:${esc(a.color || "#2dd4bf")}">${esc(a.label)}</div>
+      <div><h3>${esc(a.name)}</h3><p>Status tugas: ${esc(ACCOUNT_STATUS_LABEL[a.status] || a.status)}</p>
+      <span class="tag gold">${q} broadcast antre</span></div></div>
+      <form class="compose account-form" data-account="${esc(a.id)}">
+        <label>Tugas dari Awang<textarea name="task" rows="2"
+          placeholder="Belum ditentukan — Awang yang menentukan tugas akun ${esc(a.label)}">${esc(a.task)}</textarea></label>
+        <label>Status tugas<select name="status">
+          ${Object.entries(ACCOUNT_STATUS_LABEL).map(([v, label]) =>
+            `<option value="${v}"${v === a.status ? " selected" : ""}>${label}</option>`).join("")}
+        </select></label>
+        <button type="submit" class="primary">Simpan tugas akun ${esc(a.label)}</button>
+      </form></div>`;
+  }).join("");
+  document.querySelectorAll(".account-form").forEach((f) =>
+    f.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      VamosCore.setAccountTask(state, f.dataset.account,
+        f.elements.task.value, f.elements.status.value);
+      await save(); renderAccounts();
+    }));
+  $("#broadcast-queue").innerHTML = state.broadcasts.length
+    ? [...state.broadcasts].reverse().map((b) => `<div class="card">
+        <h3>Ke ${esc(b.accountIds.map((id) => "Akun " + id.slice(-1).toUpperCase()).join(", "))}</h3>
+        <p>${esc(b.message)}</p>
+        <label>Status broadcast<select class="broadcast-status" data-id="${esc(b.id)}">
+          ${VamosCore.BROADCAST_STATUSES.map((v) =>
+            `<option value="${v}"${v === b.status ? " selected" : ""}>${v}</option>`).join("")}
+        </select></label>
+        <span class="tag gold">${esc(b.status)} · relay manual GM</span></div>`).join("")
+    : `<p class="note">Belum ada broadcast. Awang tentukan tugas, GM broadcast dari sini.</p>`;
+  document.querySelectorAll(".broadcast-status").forEach((sel) =>
+    sel.addEventListener("change", async () => {
+      VamosCore.setBroadcastStatus(state, sel.dataset.id, sel.value);
+      await save(); renderAccounts();
+    }));
+}
+$("#broadcast-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const b = VamosCore.createBroadcast(state, {
+      target: $("#broadcast-target").value,
+      message: $("#broadcast-message").value });
+    $("#broadcast-message").value = "";
+    await save(); renderAccounts(); renderMessages();
+    $("#broadcast-status").textContent = "Broadcast ke " + b.accountIds.length +
+      " akun masuk antrean relay GM (manual, bukan terkirim otomatis).";
+  } catch (err) { $("#broadcast-status").textContent = "Ditolak: " + err.message; }
+});
+
 function renderDecisions() {
   const built = state.decisions.map((d) => {
     const v = VamosCore.validateDecision(d);
@@ -200,9 +273,10 @@ $("#import-file").addEventListener("change", async (e) => {
   const file = e.target.files[0]; if (!file) return;
   try {
     state = await storage.importJSON(await file.text()); // validasi sebelum menimpa
+    VamosCore.ensureAccounts(state);
     setupOrchestrator();
     $("#data-status").textContent = "Impor tervalidasi dan tersimpan.";
-    renderChannels(); renderMessages(); renderQueue(); renderDecisions(); fillNetwork();
+    renderAccounts(); renderChannels(); renderMessages(); renderQueue(); renderDecisions(); fillNetwork();
   } catch (err) {
     $("#data-status").textContent = "Impor gagal, data lama utuh: " + err.message;
   }
@@ -210,8 +284,9 @@ $("#import-file").addEventListener("change", async (e) => {
 $("#reset-btn").addEventListener("click", async () => {
   state = VamosStorage.emptyState();
   state.messages = seedMessages(); state.network = defaultNetwork();
+  VamosCore.ensureAccounts(state);
   setupOrchestrator(); await save();
-  renderChannels(); renderMessages(); renderQueue(); renderDecisions(); fillNetwork();
+  renderAccounts(); renderChannels(); renderMessages(); renderQueue(); renderDecisions(); fillNetwork();
   $("#data-status").textContent = "Data lokal direset ke contoh awal.";
 });
 
@@ -224,9 +299,10 @@ $("#reset-btn").addEventListener("click", async () => {
     await save();
   }
   if (!state.network) state.network = defaultNetwork();
+  VamosCore.ensureAccounts(state);
   setupOrchestrator();
   $("#storage-status").textContent = "Penyimpanan: " + storage.kind +
     " · skema v" + VamosStorage.SCHEMA_VERSION +
     (migration.migrated ? " · migrasi localStorage v1 terverifikasi (backup lama dipertahankan)" : "");
-  renderChannels(); renderMessages(); renderQueue(); renderDecisions(); fillNetwork();
+  renderAccounts(); renderChannels(); renderMessages(); renderQueue(); renderDecisions(); fillNetwork();
 })();

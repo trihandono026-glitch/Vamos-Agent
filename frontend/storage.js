@@ -21,6 +21,9 @@
   const LEGACY_KEY = "vamos-agent-v1";
   const EVIDENCE_TYPES = ["support", "objection", "assumption", "risk", "unknown"];
   const TASK_STATUSES = ["pending_relay", "dispatched", "received", "timeout", "failed", "cancelled"];
+  const ACCOUNT_STATUSES = ["belum_ditentukan", "antre_broadcast", "berjalan", "menunggu_awang", "selesai"];
+  const BROADCAST_STATUSES = ["antre_relay_gm", "diteruskan", "selesai"];
+  const ACCOUNT_IDS = ["akun-a", "akun-b", "akun-c", "akun-d"];
 
   const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
   const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -30,6 +33,7 @@
       app: "vamos-agent", schemaVersion: SCHEMA_VERSION,
       channel: "Vamos Agent", messages: [], network: null,
       runs: [], tasks: [], responses: [], evidence: [], decisions: [], events: [],
+      accounts: [], broadcasts: [], gm: null,
       meta: { createdAt: new Date().toISOString(), migratedFrom: null },
     };
   }
@@ -84,6 +88,30 @@
     checkCollection(errors, data, "evidence", (e) => e.id);
     checkCollection(errors, data, "decisions", (d) => d && d.record && d.record.id);
     checkCollection(errors, data, "events", (e) => e.id);
+    checkCollection(errors, data, "accounts", (a) => a.id);
+    checkCollection(errors, data, "broadcasts", (b) => b.id);
+    if (data.gm !== undefined && data.gm !== null && !isObj(data.gm))
+      errors.push("gm harus objek atau null");
+    if (Array.isArray(data.accounts)) data.accounts.forEach((a, i) => {
+      if (!isObj(a)) return;
+      if (a.id !== undefined && !ACCOUNT_IDS.includes(a.id))
+        errors.push("accounts[" + i + "].id tidak dikenal: " + a.id);
+      for (const f of ["label", "name", "task"])
+        if (a[f] !== undefined && typeof a[f] !== "string")
+          errors.push("accounts[" + i + "]." + f + " harus string");
+      if (a.status !== undefined && !ACCOUNT_STATUSES.includes(a.status))
+        errors.push("accounts[" + i + "].status tidak dikenal: " + a.status);
+    });
+    if (Array.isArray(data.broadcasts)) data.broadcasts.forEach((b, i) => {
+      if (!isObj(b)) return;
+      if (typeof b.message !== "string" || !b.message.trim())
+        errors.push("broadcasts[" + i + "].message kosong");
+      if (b.status !== undefined && !BROADCAST_STATUSES.includes(b.status))
+        errors.push("broadcasts[" + i + "].status tidak dikenal: " + b.status);
+      if (!Array.isArray(b.accountIds) || !b.accountIds.length ||
+          b.accountIds.some((id) => !ACCOUNT_IDS.includes(id)))
+        errors.push("broadcasts[" + i + "].accountIds tidak valid");
+    });
     if (Array.isArray(data.tasks)) data.tasks.forEach((t, i) => {
       if (isObj(t) && t.status !== undefined && !TASK_STATUSES.includes(t.status))
         errors.push("tasks[" + i + "].status tidak dikenal: " + t.status);
@@ -99,8 +127,10 @@
     s.channel = data.channel || s.channel;
     s.messages = clone(data.messages);
     s.network = data.network ? clone(data.network) : null;
-    for (const f of ["runs", "tasks", "responses", "evidence", "decisions", "events"])
+    for (const f of ["runs", "tasks", "responses", "evidence", "decisions", "events",
+                     "accounts", "broadcasts"])
       s[f] = Array.isArray(data[f]) ? clone(data[f]) : [];
+    s.gm = isObj(data.gm) ? clone(data.gm) : null;
     if (isObj(data.meta)) s.meta = Object.assign(s.meta, clone(data.meta));
     return { ok: true, errors: [], state: s };
   }
@@ -242,7 +272,7 @@
   }
 
   const api = {
-    SCHEMA_VERSION, DB_NAME, DB_VERSION, LEGACY_KEY,
+    SCHEMA_VERSION, DB_NAME, DB_VERSION, LEGACY_KEY, ACCOUNT_IDS, ACCOUNT_STATUSES, BROADCAST_STATUSES,
     emptyState, migrateLegacy, validateState, parseImport, exportJSON,
     MemoryStorageAdapter, LocalStorageAdapter, IndexedDBStorageAdapter,
     migrateFromLocalStorage, createBrowserStorage,

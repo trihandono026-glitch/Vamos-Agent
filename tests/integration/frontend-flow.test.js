@@ -180,3 +180,53 @@ test("impor format lama v1 dimigrasi dan tervalidasi", async () => {
   assert.equal(imported.schemaVersion, 2);
   assert.equal(imported.messages.length, 1);
 });
+
+test("model 4 akun A/B/C/D: tugas ditentukan Awang, GM broadcast antre relay", async () => {
+  const adapter = new S.MemoryStorageAdapter();
+  const state = S.emptyState();
+  C.ensureAccounts(state);
+  assert.deepEqual(state.accounts.map((a) => a.label), ["A", "B", "C", "D"]);
+  assert.ok(state.accounts.every((a) => a.task === "" && a.status === "belum_ditentukan"));
+  assert.equal(state.gm.name, "Muse GM");
+
+  // Awang menentukan tugas per akun (bukan akun tahu dari awal)
+  C.setAccountTask(state, "akun-a", "Sekejap Fakta + HQ");
+  C.setAccountTask(state, "akun-b", "Blox Rush", "berjalan");
+  assert.equal(state.accounts[0].status, "antre_broadcast");
+  assert.throws(() => C.setAccountTask(state, "akun-z", "x"), /tidak dikenal/);
+  assert.throws(() => C.setAccountTask(state, "akun-a", "x", "ngawur"), /tidak dikenal/);
+
+  // Broadcast semua + per akun masuk antrean relay GM
+  const all = C.createBroadcast(state, { target: "semua", message: "Laporan angka hari ini ke GM." });
+  assert.equal(all.accountIds.length, 4);
+  assert.equal(all.status, "antre_relay_gm");
+  const one = C.createBroadcast(state, { target: "akun-c", message: "Fokus hero Produk Digital." });
+  assert.deepEqual(one.accountIds, ["akun-c"]);
+  assert.throws(() => C.createBroadcast(state, { target: "semua", message: "  " }), /kosong/);
+  assert.throws(() => C.createBroadcast(state, { target: "akun-z", message: "x" }), /tidak dikenal/);
+  const summary = C.accountTaskSummary(state);
+  assert.equal(summary.find((a) => a.label === "C").queuedBroadcasts, 2);
+  assert.equal(summary.find((a) => a.label === "A").queuedBroadcasts, 1);
+
+  // Awang off: GM handle (status tersimpan), broadcast diteruskan GM
+  state.gm.awangOnline = false;
+  C.setBroadcastStatus(state, all.id, "diteruskan");
+  await adapter.save(state);
+  const restored = await adapter.load();
+  assert.equal(restored.accounts.length, 4);
+  assert.equal(restored.accounts[1].task, "Blox Rush");
+  assert.equal(restored.broadcasts.length, 2);
+  assert.equal(restored.gm.awangOnline, false);
+
+  // Ekspor/impor JSON mempertahankan akun/broadcast/GM
+  const imported = await new S.MemoryStorageAdapter().importJSON(await adapter.exportJSON());
+  assert.deepEqual(imported.accounts.map((a) => a.id), restored.accounts.map((a) => a.id));
+  assert.deepEqual(imported.broadcasts.map((b) => b.id), restored.broadcasts.map((b) => b.id));
+  assert.equal(imported.gm.awangOnline, false);
+
+  // Impor akun/status tidak valid ditolak, data lama utuh
+  const bad = JSON.parse(await adapter.exportJSON());
+  bad.accounts.push({ id: "akun-z", label: "Z", name: "Z", task: "", status: "berjalan" });
+  await assert.rejects(() => adapter.importJSON(JSON.stringify(bad)), /tidak dikenal/);
+  assert.equal((await adapter.load()).accounts.length, 4);
+});

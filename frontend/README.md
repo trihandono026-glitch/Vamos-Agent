@@ -41,3 +41,12 @@ hosting statis gratis (target: Cloudflare Pages Free, lihat
   GitHub Pages (`docs/GITHUB-PAGES-WORKFLOW.md`) hanya alternatif, bukan
   blocker. Lihat `docs/HOSTING-CLOUDFLARE-PAGES.md` dan
   `docs/RUNTIME-DECOUPLING-AUDIT.md`.
+
+## Model 4 akun A/B/C/D + GM (13 Des 2026)
+
+Tab **Akun & GM**: kartu Muse Account A/B/C/D dengan tugas yang diedit
+Awang (akun tidak tahu tugasnya dari awal — Awang yang menentukan),
+status tugas per akun, broadcast GM per akun/semua masuk antrean relay
+manual GM, dan panel GM (Awang off → GM handle antrean). Sesi akun Muse
+lain tidak tertampung di web ini; broadcast bukan terkirim otomatis.
+Akun/broadcast/GM ikut tersimpan IndexedDB dan ekspor/impor JSON.

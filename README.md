@@ -24,14 +24,14 @@ Keputusan strategis wajib cross-check: analisis ChatGPT dan Gemini independen, l
 - `server/providers/relay/` — ManualRelayAdapter (relay via browser oleh Muse)
 - `server/decisions/` — Decision Engine TACP P2: builder deterministik dari evidence, validator, store + ekspor/impor JSON
 - `shared/types/evidence.ts`, `shared/types/decision.ts` — Evidence dan status persetujuan manusia
-- `tests/` — 14 unit test P1/P2 + 9 integration test frontend (alur diskusi→relay→keputusan, migrasi, corrupt/invalid/duplicate)
+- `tests/` — 14 unit test P1/P2 + 10 integration test frontend (alur diskusi→relay→keputusan, migrasi, corrupt/invalid/duplicate, model 4 akun A/B/C/D + broadcast GM)
 - `android/` — disiapkan untuk APK tahap berikutnya
 - `.env.example` — contoh nama variabel konfigurasi, tanpa token asli
 
 ## Status jujur (13 Desember 2026)
 - UI web Vamos Agent berjalan di runtime Muse sebagai Space `muse-ai-war-room` (header: Vamos Agent), bukan dari repo ini.
 - Data pesan diskusi, keputusan TACP, status project, dan pengaturan tersimpan di runtime Muse.
-- Kode UI Space runtime tidak diekspor ke repo ini; frontend statis mandiri hasil implementasi ulang (bukan ekspor Space). P3.1+P3.2: frontend terhubung ke port browser logika P1/P2 (`frontend/core.js`, bukan impor langsung modul TS server) dengan penyimpanan IndexedDB (`frontend/storage.js`); 23 test lulus lokal (14 unit + 9 integrasi). Backend yang berjalan untuk UI Space masih runtime Muse; migrasi data runtime ke frontend belum terjadi. Target hosting Cloudflare Pages Free, belum ter-deploy.
+- Kode UI Space runtime tidak diekspor ke repo ini; frontend statis mandiri hasil implementasi ulang (bukan ekspor Space). P3.1+P3.2: frontend terhubung ke port browser logika P1/P2 (`frontend/core.js`, bukan impor langsung modul TS server) dengan penyimpanan IndexedDB (`frontend/storage.js`); 24 test lulus lokal (14 unit + 10 integrasi); tab Akun & GM: 4 kartu akun A/B/C/D, tugas ditentukan Awang, broadcast GM antre relay manual, Awang off GM handle. Backend yang berjalan untuk UI Space masih runtime Muse; migrasi data runtime ke frontend belum terjadi. Target hosting Cloudflare Pages Free, belum ter-deploy.
 - Panel VPN/proxy menyimpan konfigurasi, tetapi tunnel belum aktif/terverifikasi; halaman web tidak menjalankan VPN sungguhan.
 - Relay ke ChatGPT dan Gemini dilakukan Muse lewat browser, bukan lewat API. Tidak ada API key provider yang tersambung.
 - Format web dulu, APK menyusul bila terbukti kepakai.
