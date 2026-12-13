@@ -19,6 +19,8 @@ Keputusan strategis wajib cross-check: analisis ChatGPT dan Gemini independen, l
 - `shared/types/` — kontrak Participant/Channel/Message/DecisionRecord, orkestrasi (RunStatus/RelayTask/ProviderResponse), provider adapter, events
 - `server/orchestration/` — DiscussionOrchestrator, policy, state machine, store (P1)
 - `server/providers/relay/` — ManualRelayAdapter (relay via browser oleh Muse)
+- `server/decisions/` — Decision Engine TACP P2: builder deterministik dari evidence, validator, store + ekspor/impor JSON
+- `shared/types/evidence.ts`, `shared/types/decision.ts` — Evidence dan status persetujuan manusia
 - `tests/` — disiapkan untuk unit/integration test
 - `android/` — disiapkan untuk APK tahap berikutnya
 - `.env.example` — contoh nama variabel konfigurasi, tanpa token asli
@@ -26,7 +28,10 @@ Keputusan strategis wajib cross-check: analisis ChatGPT dan Gemini independen, l
 ## Status jujur (13 Desember 2026)
 - UI web Vamos Agent berjalan di runtime Muse sebagai Space `muse-ai-war-room` (header: Vamos Agent), bukan dari repo ini.
 - Data pesan diskusi, keputusan TACP, status project, dan pengaturan tersimpan di runtime Muse.
-- Kode UI belum diekspor ke repo ini; repo saat ini fondasi dokumentasi + kontrak tipe + modul orkestrasi P1 (spesifikasi ChatGPT, 5 unit test lulus lokal). Modul P1 belum terhubung ke UI dan backend yang berjalan masih runtime Muse.
+- Kode UI belum diekspor ke repo ini; repo saat ini fondasi dokumentasi + kontrak tipe + modul orkestrasi P1 + Decision Engine P2 (spesifikasi ChatGPT, 14 unit test lulus lokal). Modul P1/P2 belum terhubung ke UI dan backend yang berjalan masih runtime Muse.
 - Panel VPN/proxy menyimpan konfigurasi, tetapi tunnel belum aktif/terverifikasi; halaman web tidak menjalankan VPN sungguhan.
 - Relay ke ChatGPT dan Gemini dilakukan Muse lewat browser, bukan lewat API. Tidak ada API key provider yang tersambung.
 - Format web dulu, APK menyusul bila terbukti kepakai.
+
+## Prinsip Zero-Cost First
+Semua dibangun tanpa modal: tanpa API berbayar, tanpa server/database berbayar. Penyimpanan lokal (in-memory untuk test, IndexedDB untuk browser), relay ChatGPT/Gemini via browser, ekspor/impor JSON untuk backup. Fitur berbayar hanya bila Awang menyetujui eksplisit.

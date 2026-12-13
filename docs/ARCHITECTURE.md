@@ -37,3 +37,6 @@ Prinsip orkestrasi: setiap provider punya adapter sendiri; bila koneksi ke seora
 - `server/providers/relay/manual-relay.ts` — ManualRelayAdapter; available() berarti antrean relay tersedia, bukan sesi login provider terverifikasi.
 - `tests/unit/orchestration.test.ts` — 5 unit test lulus lokal (node --test).
 - Status jujur: fondasi spesifikasi, belum terhubung UI; backend berjalan masih runtime Muse; relay ChatGPT/Gemini via browser oleh Muse, bukan API.
+
+## Decision Engine (P2) + Zero-Cost First
+Keputusan TACP dibangun deterministik dari evidence (support/objection/assumption/risk/unknown) tanpa memanggil AI. Sanggahan ditampilkan, bukan penolakan otomatis; keputusan tetap `pending_human` sampai Awang menyetujui. Tanpa API/server/database berbayar: store lokal/IndexedDB + ekspor/impor JSON.
