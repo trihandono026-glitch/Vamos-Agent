@@ -1,0 +1,151 @@
+package id.vamos.agent
+
+import android.content.Context
+import org.json.JSONObject
+
+/**
+ * One account's Muse token quota, read from that account's own logged-in
+ * muse.ai session inside its isolated WebView (see AccountBrowserActivity).
+ *
+ * Percentages are USED percentages as muse.ai reports them; the remaining
+ * share is derived for display. [additionalLeftText] is muse.ai's own
+ * wording for the remaining additional tokens (e.g. "14M tokens left"),
+ * kept verbatim apart from light normalisation in [label]. Nothing here is
+ * estimated: a field muse.ai did not report stays null/blank and is simply
+ * left out of the label.
+ */
+data class AccountQuota(
+    val planName: String = "",
+    val weeklyUsedPercent: Int? = null,
+    val weeklyResetText: String = "",
+    val additionalUsedPercent: Int? = null,
+    val additionalLeftText: String = "",
+    val additionalPermanent: Boolean = false,
+    val syncedAtMillis: Long = 0L,
+) {
+    val weeklyRemainingPercent: Int?
+        get() = weeklyUsedPercent?.let { (100 - it).coerceIn(0, 100) }
+
+    val additionalRemainingPercent: Int?
+        get() = additionalUsedPercent?.let { (100 - it).coerceIn(0, 100) }
+
+    /**
+     * Short label for account cards, e.g.
+     * "Sisa 42% · reset Dec 20 · sisa 14M token".
+     * Null when nothing usable was reported.
+     */
+    fun label(): String? {
+        val parts = mutableListOf<String>()
+        weeklyRemainingPercent?.let { parts += "Sisa $it%" }
+        if (weeklyResetText.isNotBlank()) parts += "reset ${weeklyResetText.trim()}"
+        val left = additionalLeftText.trim()
+            .removeSuffix("left").trim()
+            .replace("tokens", "token")
+        when {
+            left.isNotBlank() -> parts += "sisa $left"
+            additionalRemainingPercent != null ->
+                parts += "additional sisa $additionalRemainingPercent%"
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+    }
+
+    fun toQuotaState(): QuotaState =
+        label()?.let {
+            QuotaState.Known(
+                label = it,
+                weeklyRemainingPercent = weeklyRemainingPercent,
+                weeklyResetText = weeklyResetText,
+                additionalUsedPercent = additionalUsedPercent,
+                additionalLeftText = additionalLeftText,
+                syncedAtMillis = syncedAtMillis,
+            )
+        } ?: QuotaState.Unavailable
+}
+
+/**
+ * Parse the JSON payload the quota script in AccountBrowserActivity sends
+ * through the JavascriptInterface bridge. Returns null for malformed input
+ * or a payload with no percentage at all, so a bad read never overwrites a
+ * good stored quota.
+ */
+fun parseAccountQuotaJson(json: String, nowMillis: Long): AccountQuota? =
+    runCatching {
+        val obj = JSONObject(json)
+        fun percent(key: String): Int? =
+            if (obj.has(key) && !obj.isNull(key)) {
+                obj.optInt(key).coerceIn(0, 100)
+            } else {
+                null
+            }
+        AccountQuota(
+            planName = obj.optString("planName", "").trim(),
+            weeklyUsedPercent = percent("weeklyUsedPercent"),
+            weeklyResetText = obj.optString("weeklyResetText", "").trim(),
+            additionalUsedPercent = percent("additionalUsedPercent"),
+            additionalLeftText = obj.optString("additionalLeftText", "").trim(),
+            additionalPermanent = obj.optBoolean("additionalPermanent", false),
+            syncedAtMillis = nowMillis,
+        )
+    }.getOrNull()?.takeIf {
+        it.weeklyUsedPercent != null || it.additionalUsedPercent != null
+    }
+
+/**
+ * Per-account quota in SharedPreferences (metadata only, no credentials).
+ *
+ * Written from the account's browser process, read from the main process.
+ * MODE_MULTI_PROCESS is deprecated but still the flag that makes Android
+ * re-check the file for changes made by another process before reads;
+ * without it the main process could keep serving its cached copy.
+ */
+class QuotaStore(context: Context) {
+    @Suppress("DEPRECATION")
+    private val prefs = context.getSharedPreferences(
+        PREFS,
+        Context.MODE_PRIVATE or Context.MODE_MULTI_PROCESS,
+    )
+
+    fun save(accountId: String, quota: AccountQuota) {
+        if (accountId.isBlank()) return
+        val obj = JSONObject()
+            .put("planName", quota.planName)
+            .put("weeklyResetText", quota.weeklyResetText)
+            .put("additionalLeftText", quota.additionalLeftText)
+            .put("additionalPermanent", quota.additionalPermanent)
+            .put("syncedAtMillis", quota.syncedAtMillis)
+        quota.weeklyUsedPercent?.let { obj.put("weeklyUsedPercent", it) }
+        quota.additionalUsedPercent?.let { obj.put("additionalUsedPercent", it) }
+        prefs.edit().putString(KEY_PREFIX + accountId, obj.toString()).apply()
+    }
+
+    fun load(accountId: String): AccountQuota? {
+        if (accountId.isBlank()) return null
+        val raw = prefs.getString(KEY_PREFIX + accountId, null) ?: return null
+        val quota = runCatching {
+            val obj = JSONObject(raw)
+            parseAccountQuotaJson(raw, obj.optLong("syncedAtMillis", 0L))
+        }.getOrNull()
+        return quota
+    }
+
+    fun remove(accountId: String) {
+        prefs.edit().remove(KEY_PREFIX + accountId).apply()
+    }
+
+    private companion object {
+        const val PREFS = "vamos_quota"
+        const val KEY_PREFIX = "quota_"
+    }
+}
+
+/**
+ * Ready-to-show quota label for one account, or null when no quota has
+ * been read from that account's session yet. MainActivity can call this
+ * per account card; a null must be shown honestly as unavailable.
+ */
+fun quotaLabelFor(context: Context, accountId: String): String? =
+    QuotaStore(context).load(accountId)?.label()
+
+/** Structured per-account quota state for UI that wants more than a label. */
+fun quotaStateFor(context: Context, accountId: String): QuotaState =
+    QuotaStore(context).load(accountId)?.toQuotaState() ?: QuotaState.Unavailable

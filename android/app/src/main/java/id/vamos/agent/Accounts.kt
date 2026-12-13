@@ -57,13 +57,28 @@ data class MuseAccount(
     }
 }
 
-/** Quota is only ever shown from a proven source; until then it is unavailable. */
+/**
+ * Quota is only ever shown from a proven source: the account's own
+ * muse.ai session, read in its WebView and stored by QuotaStore.
+ * [Known] carries the ready label plus the structured fields behind it.
+ */
 sealed interface QuotaState {
     data object Unavailable : QuotaState
-    data class Known(val label: String) : QuotaState
+    data class Known(
+        val label: String,
+        val weeklyRemainingPercent: Int? = null,
+        val weeklyResetText: String = "",
+        val additionalUsedPercent: Int? = null,
+        val additionalLeftText: String = "",
+        val syncedAtMillis: Long = 0L,
+    ) : QuotaState
 }
 
-/** No official quota source is connected yet, so the UI must say so honestly. */
+/**
+ * Account-less quota state: always unavailable, because quota is per
+ * account. Per-account UI should use quotaLabelFor/quotaStateFor
+ * (QuotaStore.kt) with the account id instead.
+ */
 fun currentQuotaState(): QuotaState = QuotaState.Unavailable
 
 /**

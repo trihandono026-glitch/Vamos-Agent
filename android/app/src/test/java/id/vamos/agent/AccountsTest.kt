@@ -30,4 +30,22 @@ class AccountsTest {
     fun quotaIsHonestlyUnavailableWithoutSource() {
         assertEquals(QuotaState.Unavailable, currentQuotaState())
     }
+
+    @Test
+    fun quotaLabelShowsRemainingResetAndAdditionalTokens() {
+        val quota = AccountQuota(
+            weeklyUsedPercent = 100,
+            weeklyResetText = "Dec 20",
+            additionalUsedPercent = 1,
+            additionalLeftText = "14M tokens left",
+        )
+        assertEquals("Sisa 0% · reset Dec 20 · sisa 14M token", quota.label())
+        assertEquals(0, quota.weeklyRemainingPercent)
+    }
+
+    @Test
+    fun quotaLabelIsNullWhenNothingReported() {
+        assertEquals(null, AccountQuota().label())
+        assertEquals(QuotaState.Unavailable, AccountQuota().toQuotaState())
+    }
 }

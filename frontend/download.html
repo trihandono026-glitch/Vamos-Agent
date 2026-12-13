@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Download Vamos Agent (APK debug)</title>
+<title>Download VamosGT (APK debug)</title>
 <style>
 body{font-family:system-ui,sans-serif;background:#101418;color:#f2f0e9;margin:0;padding:24px;line-height:1.5}
 .card{max-width:520px;margin:40px auto;background:#1a2027;border:1px solid #2c353f;border-radius:16px;padding:24px}
@@ -15,12 +15,12 @@ small{color:#aab4bf;word-break:break-all}
 </head>
 <body>
 <div class="card">
-<h1>Vamos Agent 0.2.0 (debug)</h1>
-<p>Tekan tombol untuk download APK (9,3 MB). Setelah terdownload, buka file <b>Vamos-Agent-debug.apk</b>, izinkan install dari sumber ini bila diminta, lalu tekan Install. Uji pakai akun cadangan dulu.</p>
-<p><b>Baru di 0.2.0:</b> tampilan baru (kartu gradasi per akun, filter, grid, bottom nav), layar Monitor, Sesi &amp; RAM, Pengaturan, sheet tambah akun (avatar + tema warna), dan perbaikan bug akun baru yang tertahan emergency disconnect.</p>
+<h1>VamosGT 0.3.0 (debug)</h1>
+<p>Tekan tombol untuk download APK (9,4 MB). Setelah terdownload, buka file <b>VamosGT-debug.apk</b>, izinkan install dari sumber ini bila diminta, lalu tekan Install. Uji pakai akun cadangan dulu.</p>
+<p><b>Baru di 0.3.0:</b> nama VamosGT, tampilan terang ringkas, tab Akun/Tim/Monitor/VPN/Atur, grup Tim, Vamos VPN (Server Tercepat + tickbox akun), kuota token terbaca dari sesi akun.</p>
 <button id="dl">Download APK</button>
 <p id="status"></p>
-<p><small>SHA-256: c21bb6035ebfa23057d1aacc80d43c343440ab182b5f46b824c344d9a45cae4e</small></p>
+<p><small>SHA-256: ffeb164884d3cec0e89b55d6606ad2c758554ac58d13a166ad5289ffc6ed936b</small></p>
 </div>
 <script>
 document.getElementById('dl').addEventListener('click', async () => {
@@ -42,11 +42,11 @@ document.getElementById('dl').addEventListener('click', async () => {
     const blob = new Blob([bytes], {type: 'application/vnd.android.package-archive'});
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'Vamos-Agent-debug.apk';
+    a.download = 'VamosGT-debug.apk';
     document.body.appendChild(a);
     a.click();
     a.remove();
-    status.textContent = 'Selesai. Buka file Vamos-Agent-debug.apk dari notifikasi download untuk install.';
+    status.textContent = 'Selesai. Buka file VamosGT-debug.apk dari notifikasi download untuk install.';
   } catch (e) {
     status.textContent = 'Gagal: ' + e.message + '. Coba lagi dengan koneksi stabil.';
   }

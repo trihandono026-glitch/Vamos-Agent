@@ -5,9 +5,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -54,6 +56,8 @@ import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
 import id.vamos.agent.MuseAccount
 import id.vamos.agent.ProfileGate
+import id.vamos.agent.QuotaStore
+import id.vamos.agent.parseAccountQuotaJson
 import id.vamos.agent.network.AccountLanes
 import id.vamos.agent.network.AccountNetworkControl
 import id.vamos.agent.network.AccountNetworkSettings
@@ -91,6 +95,202 @@ private val Muted = Color(0xFF93A4BB)
 private val Danger = Color(0xFFE5534B)
 
 private const val MUSE_HOME = "https://muse.ai"
+
+private const val QUOTA_BRIDGE_NAME = "VamosQuotaBridge"
+
+/*
+ * Quota read, proven against the public peraja/muse-multi source
+ * (MIT, checked 2026-12-13) as technical reference only; this script is
+ * Vamos's own implementation of the same muse.ai protocol:
+ *
+ * muse.ai is a Next.js app. Its subscription/quota data comes from the
+ * `fetchSubscriptionAction` server action: a same-origin POST to the
+ * current path (or "/") with header `Next-Action: <action id>`, body
+ * `[{"includeAgreement":false}]`, and the session cookie attached via
+ * credentials:'include'. The action id is not a stable public API: it is
+ * resolved at runtime from the page's /_next/static/ chunks (the hex id
+ * next to "fetchSubscriptionAction"), with the id observed on
+ * 2026-12-13 kept only as a fallback if no loaded chunk names it.
+ *
+ * The response is React Server Components text; one line is JSON holding
+ * `subscription` with usage.percentUsed, usage.resetsAt (epoch seconds),
+ * statusSubtitle, usageRowLabel/usageRowValueLabel and
+ * topupRowLabel/topupRowValueLabel/topupTotal/topupBalance.
+ *
+ * Runs at most once per 30s per page, retries once after 3s (session may
+ * still be warming up right after login), and emits only when a weekly
+ * or additional percentage was actually reported.
+ */
+private val QUOTA_SYNC_JS = """
+(function () {
+  var host = location.hostname || '';
+  if (host !== 'muse.ai' && host.slice(-8) !== '.muse.ai') return;
+  var now = Date.now();
+  if (window.__vamosQuotaBusy) return;
+  if (window.__vamosQuotaLastOk && now - window.__vamosQuotaLastOk < 30000) return;
+  window.__vamosQuotaBusy = true;
+
+  var FALLBACK_ACTION_ID = '406cd44441421b58cea8309747129141947de9f499';
+
+  function clampPct(n) {
+    n = Math.round(n);
+    return n < 0 ? 0 : (n > 100 ? 100 : n);
+  }
+
+  function quotaFromSubscription(sub) {
+    if (!sub || typeof sub !== 'object') return null;
+    var usage = sub.usage || {};
+    var weeklyUsed = null;
+    if (typeof usage.percentUsed === 'number') {
+      weeklyUsed = clampPct(usage.percentUsed);
+    } else if (typeof sub.usageRowValueLabel === 'string') {
+      var wm = sub.usageRowValueLabel.match(/(\d{1,3})\s*%/);
+      if (wm) weeklyUsed = clampPct(parseInt(wm[1], 10));
+    }
+
+    var resetText = '';
+    if (typeof sub.statusSubtitle === 'string' && sub.statusSubtitle.trim()) {
+      resetText = sub.statusSubtitle
+        .replace(/^weekly\s+limit\s+resets?(?:\s+on)?\s+/i, '')
+        .replace(/^resets?(?:\s+on)?\s+/i, '')
+        .trim();
+    } else if (typeof usage.resetsAt === 'number' && usage.resetsAt > 0) {
+      var d = new Date(usage.resetsAt * 1000);
+      resetText = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    }
+
+    var planName = '';
+    if (typeof sub.usageRowLabel === 'string' && sub.usageRowLabel.trim()) {
+      planName = sub.usageRowLabel.trim();
+    } else if (sub.tier && typeof sub.tier.name === 'string') {
+      planName = sub.tier.name.trim();
+    }
+
+    var addUsed = null;
+    var addLeft = '';
+    if (typeof sub.topupRowValueLabel === 'string' && sub.topupRowValueLabel.trim()) {
+      var am = sub.topupRowValueLabel.match(/(\d{1,3})\s*%\s*used(?:\s*\(([^)]+)\))?/i);
+      if (am) {
+        addUsed = clampPct(parseInt(am[1], 10));
+        if (am[2]) addLeft = am[2].trim();
+      } else {
+        addLeft = sub.topupRowValueLabel.trim();
+      }
+    }
+    if (addUsed === null && typeof sub.topupTotal === 'number' &&
+        sub.topupTotal > 0 && typeof sub.topupBalance === 'number') {
+      addUsed = clampPct((1 - sub.topupBalance / sub.topupTotal) * 100);
+    }
+    var addPermanent = !!(
+      (typeof sub.topupRowLabel === 'string' && sub.topupRowLabel.trim()) ||
+      (typeof sub.topupBalance === 'number' && sub.topupBalance > 0) ||
+      (typeof sub.topupTotal === 'number' && sub.topupTotal > 0)
+    );
+
+    if (weeklyUsed === null && addUsed === null) return null;
+    return {
+      planName: planName,
+      weeklyUsedPercent: weeklyUsed,
+      weeklyResetText: resetText,
+      additionalUsedPercent: addUsed,
+      additionalLeftText: addLeft,
+      additionalPermanent: addPermanent
+    };
+  }
+
+  function quotaFromRscText(text) {
+    if (!text || text.indexOf('"subscription"') === -1) return null;
+    var lines = text.split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      var colon = line.indexOf(':');
+      var jsonPart = (colon > 0 && colon <= 4) ? line.slice(colon + 1) : line;
+      if (jsonPart.charAt(0) !== '{') continue;
+      try {
+        var parsed = JSON.parse(jsonPart);
+        if (parsed && parsed.subscription) {
+          var quota = quotaFromSubscription(parsed.subscription);
+          if (quota) return quota;
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function resolveActionId() {
+    if (window.__vamosQuotaActionId) {
+      return Promise.resolve(window.__vamosQuotaActionId);
+    }
+    var scripts = document.querySelectorAll('script[src*="/_next/static/"]');
+    var chain = Promise.resolve(null);
+    var scanned = 0;
+    for (var i = 0; i < scripts.length && scanned < 40; i++) {
+      (function (src) {
+        if (!src) return;
+        scanned++;
+        chain = chain.then(function (found) {
+          if (found) return found;
+          return fetch(src, { cache: 'force-cache' })
+            .then(function (res) { return res.text(); })
+            .then(function (txt) {
+              var m = txt.match(/["']([0-9a-f]{40,42})["'][^;\n]{0,120}"fetchSubscriptionAction"/);
+              return m ? m[1] : null;
+            })
+            .catch(function () { return null; });
+        });
+      })(scripts[i].src);
+    }
+    return chain.then(function (found) {
+      var id = found || FALLBACK_ACTION_ID;
+      window.__vamosQuotaActionId = id;
+      return id;
+    });
+  }
+
+  function attempt() {
+    return resolveActionId().then(function (actionId) {
+      var paths = [location.pathname || '/'];
+      if (paths[0] !== '/') paths.push('/');
+      var chain = Promise.resolve(null);
+      paths.forEach(function (path) {
+        chain = chain.then(function (quota) {
+          if (quota) return quota;
+          return fetch(path, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Accept': 'text/x-component',
+              'Content-Type': 'text/plain;charset=UTF-8',
+              'Next-Action': actionId
+            },
+            body: JSON.stringify([{ includeAgreement: false }])
+          }).then(function (res) {
+            if (!res.ok) return null;
+            return res.text().then(quotaFromRscText);
+          }).catch(function () { return null; });
+        });
+      });
+      return chain;
+    });
+  }
+
+  attempt().then(function (quota) {
+    if (quota) return quota;
+    return new Promise(function (resolve) {
+      setTimeout(function () { attempt().then(resolve); }, 3000);
+    });
+  }).then(function (quota) {
+    window.__vamosQuotaBusy = false;
+    if (!quota) return;
+    window.__vamosQuotaLastOk = Date.now();
+    if (window.VamosQuotaBridge && window.VamosQuotaBridge.onQuota) {
+      window.VamosQuotaBridge.onQuota(JSON.stringify(quota));
+    }
+  }).catch(function () {
+    window.__vamosQuotaBusy = false;
+  });
+})();
+""".trimIndent()
 
 class AccountBrowserActivityA : AccountBrowserActivity()
 class AccountBrowserActivityB : AccountBrowserActivity()
@@ -243,7 +443,19 @@ abstract class AccountBrowserActivity : ComponentActivity() {
         val view = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            // Receives this account's quota JSON from QUOTA_SYNC_JS.
+            // The bridge re-checks the page host before storing anything.
+            addJavascriptInterface(QuotaBridge(), QUOTA_BRIDGE_NAME)
             webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String?) {
+                    super.onPageFinished(view, url)
+                    // Read this account's token quota from its own
+                    // logged-in muse.ai session, same-origin only.
+                    if (control.mayLoadPage && isMuseHost(url)) {
+                        view.evaluateJavascript(QUOTA_SYNC_JS, null)
+                    }
+                }
+
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
                     request: WebResourceRequest,
@@ -274,6 +486,31 @@ abstract class AccountBrowserActivity : ComponentActivity() {
         profileAttached = ProfileGate.attachProfile(view, account)
         webView = view
         return view
+    }
+
+    private fun isMuseHost(url: String?): Boolean {
+        val host = url?.let { runCatching { Uri.parse(it).host }.getOrNull() }
+            ?: return false
+        return host == "muse.ai" || host.endsWith(".muse.ai")
+    }
+
+    /**
+     * Quota payloads from QUOTA_SYNC_JS. A JavascriptInterface is visible
+     * to every page in this WebView, so the payload is only stored while
+     * the visible page really is muse.ai; anything else is dropped.
+     */
+    private inner class QuotaBridge {
+        @JavascriptInterface
+        fun onQuota(json: String) {
+            mainHandler.post {
+                if (!isMuseHost(webView?.url)) return@post
+                val quota = parseAccountQuotaJson(
+                    json,
+                    System.currentTimeMillis(),
+                ) ?: return@post
+                QuotaStore(this@AccountBrowserActivity).save(account.id, quota)
+            }
+        }
     }
 
     /**
