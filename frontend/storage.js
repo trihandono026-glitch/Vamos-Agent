@@ -103,6 +103,26 @@
           errors.push("accounts[" + i + "]." + f + " harus string");
       if (a.status !== undefined && !ACCOUNT_STATUSES.includes(a.status))
         errors.push("accounts[" + i + "].status tidak dikenal: " + a.status);
+      // Konfigurasi proxy per akun: status jujur saja, tanpa kredensial
+      // (kredensial juga ditolak pemindaian rekursif di bawah).
+      if (a.network !== undefined) {
+        const n = a.network;
+        if (!isObj(n)) errors.push("accounts[" + i + "].network harus objek");
+        else {
+          if (!["none", "http", "https", "socks"].includes(n.proxyType))
+            errors.push("accounts[" + i + "].network.proxyType tidak dikenal: " + n.proxyType);
+          if (!["not_configured", "configured_not_connected"].includes(n.status))
+            errors.push("accounts[" + i + "].network.status harus not_configured/configured_not_connected, bukan klaim terhubung");
+          if (n.proxyType && n.proxyType !== "none") {
+            if (typeof n.host !== "string" || !n.host || /[\s/@:?#]/.test(n.host.replace(/^\[|\]$/g, "")))
+              errors.push("accounts[" + i + "].network.host tidak valid");
+            if (!Number.isInteger(n.port) || n.port < 1 || n.port > 65535)
+              errors.push("accounts[" + i + "].network.port harus 1-65535");
+            if (n.status !== "configured_not_connected")
+              errors.push("accounts[" + i + "].network proxy terisi harus configured_not_connected");
+          }
+        }
+      }
     });
     if (Array.isArray(data.broadcasts)) data.broadcasts.forEach((b, i) => {
       if (!isObj(b)) return;
@@ -128,7 +148,7 @@
     (function scan(value, path) {
       if (Array.isArray(value)) value.forEach((v, i) => scan(v, path + "[" + i + "]"));
       else if (isObj(value)) for (const [k, v] of Object.entries(value)) {
-        if (/^(password|passwd|cookie|cookies|token|accessToken|refreshToken|sessionToken|apiKey|secret|authorization|credential|credentials)$/i.test(k))
+        if (/^(password|passwd|cookie|cookies|token|accessToken|refreshToken|sessionToken|apiKey|secret|authorization|credential|credentials|privateKey)$/i.test(k))
           errors.push("kredensial dilarang di data: " + path + "." + k);
         scan(v, path + "." + k);
       }

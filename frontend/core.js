@@ -341,9 +341,127 @@
   const BROADCAST_STATUSES = ["antre_relay_gm", "diteruskan", "selesai"]; // label turunan status tugas
   const labelOf = (accountId) => accountId.slice(-1).toUpperCase();
   const participantIdFor = (label) => "account-" + label;
+  /* --- Jaringan per akun: konfigurasi proxy, BUKAN tunnel ---
+   * Web statis tidak bisa menjalankan VPN/proxy. Modul ini hanya
+   * menyimpan + memvalidasi konfigurasi per akun untuk dipakai aplikasi
+   * Android nanti (ProxyController AndroidX WebKit). Status tidak pernah
+   * "connected" hanya karena konfigurasi terisi: connected butuh bukti
+   * runtime Android (tunnel/proxy benar-benar diterapkan + IP keluar
+   * terverifikasi). Password proxy tidak pernah diterima/disimpan.
+   * Rencana aktivasi: docs/NETWORK-ACTIVATION.md. */
+  const PROXY_TYPES = ["none", "http", "https", "socks"];
+  const PROXY_DEFAULT_PORTS = { http: 80, https: 443, socks: 1080 };
+  const NETWORK_STATUSES = ["not_configured", "configured_not_connected"];
+  /* Opsi aktivasi sah tanpa modal (riset 13 Des 2026). Tidak ada proxy
+     publik acak di daftar ini dan tidak akan ditambahkan. */
+  const NETWORK_ACTIVATION_OPTIONS = [
+    { id: "cloudflare-warp", name: "Cloudflare WARP (aplikasi 1.1.1.1 terpisah)",
+      cost: "tanpa modal", perAccount: false, regionChoice: false,
+      needsAwangTap: "install aplikasi resmi + izin VPN Android",
+      note: "Tunnel terenkripsi untuk seluruh HP; negara IP keluar tetap negara asal, tidak bisa pilih region, bukan per akun." },
+    { id: "proton-vpn-free", name: "Proton VPN Free (aplikasi terpisah)",
+      cost: "tanpa modal", perAccount: false, regionChoice: false,
+      needsAwangTap: "install aplikasi resmi + akun/guest + izin VPN Android",
+      note: "1 perangkat; negara server dipilih acak aplikasi, tidak bisa dijanjikan region tertentu, bukan per akun." },
+    { id: "wireguard-own-endpoint", name: "WireGuard endpoint sendiri",
+      cost: "tanpa modal bila sudah punya server/router; server baru bisa butuh verifikasi kartu",
+      perAccount: false, regionChoice: true,
+      needsAwangTap: "sediakan endpoint sendiri + impor konfigurasi + izin VPN Android",
+      note: "Kontrol penuh dan bisa khusus aplikasi Vamos; satu tunnel aktif pada satu waktu, ganti akun = ganti tunnel bila exit berbeda." },
+    { id: "proxy-per-account", name: "Proxy per akun di dalam Vamos Android",
+      cost: "tanpa modal bila proxy milik sendiri/sah sudah ada",
+      perAccount: true, regionChoice: true,
+      needsAwangTap: "sediakan host/port proxy sah milik sendiri per akun",
+      note: "ProxyController Android berlaku se-proses: proxy diganti saat akun dibuka, bukan empat proxy aktif bersamaan." },
+  ];
+  function defaultAccountNetwork() {
+    return { mode: "direct", proxyType: "none", host: "", port: null,
+      username: "", regionLabel: "", status: "not_configured", updatedAt: nowISO() };
+  }
+  function isValidProxyHost(host) {
+    if (typeof host !== "string" || !host || host.length > 253) return false;
+    if (/[\s/@:?#[\]\\]/.test(host.replace(/^\[|\]$/g, "")) && !/^\[[0-9a-fA-F:]+\]$/.test(host))
+      return false;
+    if (/^\[[0-9a-fA-F:]+\]$/.test(host)) return host.includes(":");
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(host))
+      return host.split(".").every((o) => Number(o) <= 255 && String(Number(o)) === o.replace(/^0+(?=\d)/, ""));
+    return /^(?=.{1,253}$)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/.test(host) ||
+      /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(host);
+  }
+  /* Validasi + normalisasi konfigurasi proxy. Melempar Error bila tidak
+     valid; tidak mengubah input. Password/kredensial ditolak mentah. */
+  function validateProxyConfig(input) {
+    if (!input || typeof input !== "object" || Array.isArray(input))
+      throw new Error("Konfigurasi proxy harus objek");
+    for (const k of Object.keys(input))
+      if (/^(password|passwd|secret|token|accessToken|refreshToken|sessionToken|apiKey|authorization|credential|credentials|privateKey)$/i.test(k))
+        throw new Error("Kredensial proxy tidak boleh disimpan: " + k);
+    const proxyType = String(input.proxyType || "none").toLowerCase();
+    if (!PROXY_TYPES.includes(proxyType))
+      throw new Error("Jenis proxy tidak dikenal: " + proxyType);
+    const username = String(input.username || "").trim();
+    if (username && /[\s:@/]/.test(username))
+      throw new Error("Username proxy tidak valid");
+    const regionLabel = String(input.regionLabel || "").trim().slice(0, 60);
+    if (proxyType === "none") {
+      if (String(input.host || "").trim() || input.port)
+        throw new Error("Proxy nonaktif tidak boleh punya host/port");
+      return { mode: "direct", proxyType, host: "", port: null, username: "",
+        regionLabel, status: "not_configured", updatedAt: nowISO() };
+    }
+    const host = String(input.host || "").trim().toLowerCase();
+    if (!isValidProxyHost(host))
+      throw new Error("Host proxy tidak valid (tanpa skema, path, atau kredensial): " + host);
+    let port = input.port === undefined || input.port === null || input.port === ""
+      ? PROXY_DEFAULT_PORTS[proxyType] : Number(input.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535)
+      throw new Error("Port proxy harus bilangan 1-65535");
+    return { mode: "proxy", proxyType, host, port, username, regionLabel,
+      status: "configured_not_connected", updatedAt: nowISO() };
+  }
+  function findAccount(state, accountId) {
+    ensureAccounts(state);
+    const acc = state.accounts.find((a) => a.id === accountId || a.label === accountId);
+    if (!acc) throw new Error("Akun tidak dikenal: " + accountId);
+    return acc;
+  }
+  /* Simpan konfigurasi proxy satu akun (atomik: validasi dulu).
+     Status hasil selalu configured_not_connected / not_configured. */
+  function setAccountNetwork(state, accountId, input) {
+    const acc = findAccount(state, accountId);
+    acc.network = validateProxyConfig(input);
+    acc.updatedAt = acc.network.updatedAt;
+    return clone(acc.network);
+  }
+  function clearAccountNetwork(state, accountId) {
+    return setAccountNetwork(state, accountId, { proxyType: "none" });
+  }
+  /* Aturan proxy siap pakai ProxyConfig.Builder.addProxyRule di Android.
+     Tanpa username/password: format aturan Android tidak membawa auth,
+     jadi proxy yang wajib auth belum didukung jalur ini. */
+  function proxyRuleForAccount(state, accountId) {
+    const acc = findAccount(state, accountId);
+    const net = acc.network || defaultAccountNetwork();
+    return { accountId: acc.id, label: acc.label, status: net.status,
+      proxyUrl: net.mode === "proxy" ? net.proxyType + "://" + net.host + ":" + net.port : null,
+      applyScope: "process_wide_switch_on_open",
+      authSupported: false,
+      note: net.mode === "proxy"
+        ? "Terkonfigurasi, belum terhubung. Android menerapkan proxy se-proses saat akun ini dibuka."
+        : "Langsung tanpa proxy." };
+  }
+  function accountNetworkSummary(state) {
+    ensureAccounts(state);
+    return state.accounts.map((a) => {
+      const net = a.network || defaultAccountNetwork();
+      return { id: a.id, label: a.label, mode: net.mode, proxyType: net.proxyType,
+        host: net.host, port: net.port, regionLabel: net.regionLabel, status: net.status };
+    });
+  }
   function defaultAccounts() {
     return ACCOUNT_DEFS.map(([id, label, name, color]) => ({
-      id, label, name, color, task: "", status: "belum_ditentukan", updatedAt: nowISO(),
+      id, label, name, color, task: "", status: "belum_ditentukan",
+      network: defaultAccountNetwork(), updatedAt: nowISO(),
     }));
   }
   function defaultGm() {
@@ -356,6 +474,17 @@
     for (const def of defaultAccounts())
       if (!state.accounts.some((a) => a.id === def.id)) state.accounts.push(def);
     state.accounts.sort((a, b) => a.label.localeCompare(b.label));
+    for (const acc of state.accounts) {
+      if (!acc.network || typeof acc.network !== "object") acc.network = defaultAccountNetwork();
+      else {
+        // Status jaringan tidak pernah dipercaya dari data tersimpan:
+        // "connected" tanpa bukti runtime diturunkan jadi jujur.
+        const prevUpdatedAt = acc.network.updatedAt;
+        try { acc.network = validateProxyConfig(acc.network);
+          if (typeof prevUpdatedAt === "string") acc.network.updatedAt = prevUpdatedAt; }
+        catch (e) { acc.network = defaultAccountNetwork(); }
+      }
+    }
     if (!Array.isArray(state.broadcasts)) state.broadcasts = [];
     if (!Array.isArray(state.assignments)) state.assignments = [];
     if (!Array.isArray(state.relayValidated)) state.relayValidated = [];
@@ -706,6 +835,9 @@
     approveDecision, saveDecision, addEvidence, saveResponseMessage, nextId,
     ACCOUNT_DEFS, ACCOUNT_STATUSES, BROADCAST_STATUSES, defaultAccounts, defaultGm,
     ensureAccounts, setAccountTask, createBroadcast, setBroadcastStatus, accountTaskSummary,
+    PROXY_TYPES, PROXY_DEFAULT_PORTS, NETWORK_STATUSES, NETWORK_ACTIVATION_OPTIONS,
+    defaultAccountNetwork, isValidProxyHost, validateProxyConfig,
+    setAccountNetwork, clearAccountNetwork, proxyRuleForAccount, accountNetworkSummary,
     GmDispatchLayer, dispatchStage, participantIdFor };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   global.VamosCore = api;
