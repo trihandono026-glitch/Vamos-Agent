@@ -68,8 +68,10 @@ tanpa server/database berbayar, tanpa modal.
    repo private umumnya butuh plan berbayar, sedangkan repo public bisa
    memakai Pages gratis. **Visibilitas repo tidak diubah oleh Muse** —
    keputusan public/private dan konsekuensi privasinya milik Awang.
-   Workflow `.github/workflows/pages.yml` disiapkan, tetapi deploy bisa
-   gagal/ditolak selama repo private tanpa plan yang mendukung.
+   Workflow Pages disiapkan di `docs/GITHUB-PAGES-WORKFLOW.md`, tetapi belum
+   terpasang: integrasi GitHub menolak push folder `.github/workflows/`
+   (403, izin Workflows belum diberikan) dan deploy bisa gagal selama repo
+   private tanpa plan yang mendukung.
 5. **Dua UI bisa divergen.** Space runtime dan frontend statis adalah dua
    implementasi; perubahan fitur harus dicatat di keduanya atau salah satu
    dinyatakan sumber utama.

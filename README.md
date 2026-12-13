@@ -16,7 +16,7 @@ Keputusan strategis wajib cross-check: analisis ChatGPT dan Gemini independen, l
 - `docs/` — ARCHITECTURE, API-CONTRACT, SECURITY, ANDROID-ROADMAP
 - `frontend/` — frontend statis mandiri P3 (index.html + styles.css + app.js vanilla, data lokal, ekspor/impor JSON)
 - `docs/RUNTIME-DECOUPLING-AUDIT.md` — audit ketergantungan runtime Muse + risiko migrasi (P3)
-- `.github/workflows/pages.yml` — unit test lalu deploy frontend ke GitHub Pages (repo private mungkin butuh plan; visibilitas keputusan Awang)
+- `docs/GITHUB-PAGES-WORKFLOW.md` — workflow Pages siap pasang (push folder workflow ditolak integrasi 403; repo private mungkin butuh plan; visibilitas keputusan Awang)
 - `backend/` — disiapkan untuk API/orchestration/adapter provider (belum dibangun)
 - `shared/types/` — kontrak Participant/Channel/Message/DecisionRecord, orkestrasi (RunStatus/RelayTask/ProviderResponse), provider adapter, events
 - `server/orchestration/` — DiscussionOrchestrator, policy, state machine, store (P1)

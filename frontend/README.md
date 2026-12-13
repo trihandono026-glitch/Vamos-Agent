@@ -22,7 +22,7 @@ di browser, atau sajikan folder ini dengan hosting statis gratis.
 - Tidak ada peserta AI yang menjawab otomatis dari halaman ini; relay tetap
   manual, bukan API, bukan real-time.
 - Modul orkestrasi P1 dan Decision Engine P2 belum terpasang ke frontend ini.
-- Deploy GitHub Pages disiapkan di `.github/workflows/pages.yml`, tetapi repo
+- Workflow GitHub Pages disiapkan di `docs/GITHUB-PAGES-WORKFLOW.md` (push folder workflow ditolak integrasi 403, izin Workflows belum ada), dan repo
   private umumnya butuh plan berbayar untuk Pages; visibilitas repo adalah
   keputusan Awang dan tidak diubah Muse. Lihat
   `docs/RUNTIME-DECOUPLING-AUDIT.md`.
