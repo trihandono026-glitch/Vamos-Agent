@@ -12,8 +12,8 @@ android {
         applicationId = "id.vamos.agent"
         minSdk = 26
         targetSdk = 34
-        versionCode = 7
-        versionName = "0.4.2"
+        versionCode = 8
+        versionName = "0.4.3"
         // arm64 only: Tor + IPtProxy Go runtimes per ABI would double the
         // APK past 60 MB; arm64 covers phones from ~2019 onward.
         ndk { abiFilters += listOf("arm64-v8a") }

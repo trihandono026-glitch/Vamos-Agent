@@ -192,6 +192,7 @@ private val QUOTA_SYNC_JS = """
     if (typeof sub.statusSubtitle === 'string' && sub.statusSubtitle.trim()) {
       resetText = sub.statusSubtitle
         .replace(/^weekly\s+limit\s+resets?(?:\s+on)?\s+/i, '')
+        .replace(/^batas\s+mingguan\s+diatur\s+ulang\s+pada\s+/i, '')
         .replace(/^resets?(?:\s+on)?\s+/i, '')
         .trim();
     } else if (typeof usage.resetsAt === 'number' && usage.resetsAt > 0) {
@@ -207,7 +208,7 @@ private val QUOTA_SYNC_JS = """
     var addUsed = null;
     var addLeft = '';
     if (typeof sub.topupRowValueLabel === 'string' && sub.topupRowValueLabel.trim()) {
-      var am = sub.topupRowValueLabel.match(/(\d{1,3})\s*%\s*used(?:\s*\(([^)]+)\))?/i);
+      var am = sub.topupRowValueLabel.match(/(\d{1,3})\s*%\s*(?:used|digunakan)(?:\s*\(([^)]+)\))?/i);
       if (am) {
         addUsed = clampPct(parseInt(am[1], 10));
         if (am[2]) addLeft = am[2].trim();
@@ -280,18 +281,20 @@ private val QUOTA_SYNC_JS = """
       var q = quotaFromRscText(html);
       if (q) return q;
       var text = (document.body && document.body.innerText) || '';
-      if (/weekly/i.test(text) && /reset/i.test(text)) {
-        var m = text.match(/(\d{1,3})\s*%\s*used/i);
-        if (m) {
-          var left = text.match(/([\d.,]+\s*[MK]?)\s*tokens?\s*left/i);
-          var reset = text.match(/resets?(?:\s+on)?\s+([A-Z][a-z]{2,8}\s+\d{1,2})/);
-          return { planName: '', weeklyUsedPercent: clampPct(parseInt(m[1], 10)),
-            weeklyResetText: reset ? reset[1] : '',
-            additionalUsedPercent: null,
-            additionalLeftText: left ? left[1] + ' tokens left' : '',
-            additionalTotalTokens: null, additionalBalanceTokens: null,
-            additionalPermanent: false };
-        }
+      var plan = text.match(/(Paket gratis|Free plan|Paket [A-Za-z]+)\s*\n/);
+      var weekly = text.match(/(\d{1,3})\s*%\s*(?:digunakan|used)/i);
+      var resetId = text.match(/diatur ulang pada\s+([^\n]+)/i);
+      var resetEn = text.match(/resets?(?:\s+on)?\s+([A-Z][a-z]{2,8}\s+\d{1,2})/);
+      var add = text.match(/Token tambahan[\s\S]{0,120}?(\d{1,3})\s*%\s*(?:digunakan|used)(?:\s*\(([^)]+)\))?/i) ||
+        text.match(/Additional tokens[\s\S]{0,120}?(\d{1,3})\s*%\s*used(?:\s*\(([^)]+)\))?/i);
+      if (weekly && (resetId || resetEn || plan)) {
+        return { planName: plan ? plan[1] : '',
+          weeklyUsedPercent: clampPct(parseInt(weekly[1], 10)),
+          weeklyResetText: resetId ? resetId[1].trim() : (resetEn ? resetEn[1] : ''),
+          additionalUsedPercent: add ? clampPct(parseInt(add[1], 10)) : null,
+          additionalLeftText: add && add[2] ? add[2].trim() : '',
+          additionalTotalTokens: null, additionalBalanceTokens: null,
+          additionalPermanent: /Tidak pernah kedaluwarsa|Never expires/i.test(text) };
       }
     } catch (e) {}
     return null;

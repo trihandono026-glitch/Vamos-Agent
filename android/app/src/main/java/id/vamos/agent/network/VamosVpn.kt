@@ -49,10 +49,16 @@ object VamosVpn {
 
     enum class State { OFF, CONNECTING, CONNECTED, FAILED }
 
+    // Fast order for Indonesian mobile networks: direct Tor bootstrap is
+    // commonly blocked there, so trying it first wasted ~50s (awang's
+    // "menghubungkan… jalur langsung" screenshot). obfs4 bridges connect
+    // in seconds and are far faster than snowflake; direct is the second
+    // try, snowflake the last resort. Deadlines are short because a
+    // route that makes no progress in 25-40s is blocked, not slow.
     private enum class Route(val label: String, val deadlineMs: Long) {
-        DIRECT("jalur langsung", 50_000),
-        OBFS4("bridge obfs4", 85_000),
-        SNOWFLAKE("bridge snowflake", 105_000),
+        OBFS4("bridge obfs4", 40_000),
+        DIRECT("jalur langsung", 25_000),
+        SNOWFLAKE("bridge snowflake", 70_000),
     }
 
     @Volatile var state: State = State.OFF
@@ -157,7 +163,7 @@ object VamosVpn {
     private fun connectSequence(app: Context, gen: Int) {
         val code = COUNTRIES.firstOrNull { it.first == country }?.second
         var lastProgress = 0
-        var lastRoute = Route.DIRECT
+        var lastRoute = Route.OBFS4
         for (route in Route.entries) {
             if (generation.get() != gen) return
             lastRoute = route
@@ -234,7 +240,7 @@ object VamosVpn {
                 // instead of restarting from zero on the next route.
                 if (best >= 40 && !extended) {
                     extended = true
-                    deadline += 60_000
+                    deadline += 45_000
                 }
             }
             // Bootstrap can finish before the control socket answers;
@@ -243,7 +249,7 @@ object VamosVpn {
                 val ip = runCatching { fetchExitIp() }.getOrNull()
                 if (ip != null) return 100
             }
-            Thread.sleep(1500)
+            Thread.sleep(700)
         }
         return best
     }
@@ -333,9 +339,14 @@ object VamosVpn {
         sb.append("ClientOnly 1\n")
         // More entry guards = more chances one is reachable when an ISP
         // blocks some relay IPs; IPv6 guard attempts stall on NAT64.
-        sb.append("NumEntryGuards 6\n")
-        sb.append("ClientUseIPv6 0\n")
-        sb.append("CircuitBuildTimeout 60\n")
+                sb.append("ClientUseIPv6 0\n")
+        sb.append("CircuitBuildTimeout 30\n")
+        // Keep circuits warm and reused: rebuilding a circuit per
+        // request is most of Tor's felt slowness in a WebView.
+        sb.append("MaxCircuitDirtiness 1800\n")
+        sb.append("NewCircuitPeriod 60\n")
+        sb.append("KeepalivePeriod 60\n")
+        sb.append("NumEntryGuards 3\n")
         val log = File(context.filesDir, "tor.log")
         sb.append("Log notice file ${log.absolutePath}\n")
         when (route) {
@@ -354,6 +365,13 @@ object VamosVpn {
         if (exitCode != null) {
             sb.append("ExitNodes {$exitCode}\n")
             sb.append("StrictNodes 1\n")
+        } else {
+            // Server Tercepat: prefer the exits nearest Indonesia
+            // (Singapore, then Japan) instead of a random far exit.
+            // StrictNodes 0 = preference, so it never stalls waiting
+            // for a scarce SG exit.
+            sb.append("ExitNodes {sg},{jp},{au}\n")
+            sb.append("StrictNodes 0\n")
         }
         torrc.writeText(sb.toString())
     }
@@ -393,39 +411,52 @@ object VamosVpn {
     }
 
     private fun fetchExitIp(): String? {
+        // Race the echo hosts in parallel: sequential 15s timeouts made
+        // "terhubung" lag long after the tunnel was actually up.
+        val hosts = listOf("api.ipify.org", "icanhazip.com", "ifconfig.me")
+        val result = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val threads = hosts.map { host ->
+            Thread {
+                val ip = runCatching { fetchExitIpFrom(host) }.getOrNull()
+                if (ip != null) result.compareAndSet(null, ip)
+            }.apply { isDaemon = true; start() }
+        }
+        val deadline = System.currentTimeMillis() + 10_000
+        while (result.get() == null && System.currentTimeMillis() < deadline &&
+            threads.any { it.isAlive }
+        ) Thread.sleep(100)
+        return result.get()
+    }
+
+    private fun fetchExitIpFrom(host: String): String? {
         val proxy = Proxy(
             Proxy.Type.SOCKS,
             InetSocketAddress("127.0.0.1", SOCKS_PORT),
         )
         // Unresolved address: Tor resolves the name, local DNS (often
-        // filtered) never sees it. Several echo hosts, first answer wins.
-        for (host in listOf("api.ipify.org", "icanhazip.com", "ifconfig.me")) {
-            val ip = runCatching {
-                Socket(proxy).use { socket ->
-                    socket.connect(
-                        InetSocketAddress.createUnresolved(host, 80), 15_000,
-                    )
-                    socket.soTimeout = 15_000
-                    val path = if (host == "ifconfig.me") "/ip" else "/"
-                    socket.getOutputStream().apply {
-                        write(
-                            ("GET $path HTTP/1.1\r\nHost: $host\r\n" +
-                                "Connection: close\r\n\r\n")
-                                .toByteArray(Charsets.US_ASCII)
-                        )
-                        flush()
-                    }
-                    val text = socket.getInputStream().readBytes()
-                        .toString(Charsets.US_ASCII)
-                    text.substringAfter("\r\n\r\n", "").trim().takeIf {
-                        it.matches(Regex("""\d{1,3}(\.\d{1,3}){3}"""))
-                    }
-                }
-            }.getOrNull()
-            if (ip != null) return ip
+        // filtered) never sees it.
+        return Socket(proxy).use { socket ->
+            socket.connect(
+                InetSocketAddress.createUnresolved(host, 80), 8_000,
+            )
+            socket.soTimeout = 8_000
+            val path = if (host == "ifconfig.me") "/ip" else "/"
+            socket.getOutputStream().apply {
+                write(
+                    ("GET $path HTTP/1.1\r\nHost: $host\r\n" +
+                        "Connection: close\r\n\r\n")
+                        .toByteArray(Charsets.US_ASCII)
+                )
+                flush()
+            }
+            val text = socket.getInputStream().readBytes()
+                .toString(Charsets.US_ASCII)
+            text.substringAfter("\r\n\r\n", "").trim().takeIf {
+                it.matches(Regex("""\d{1,3}(\.\d{1,3}){3}"""))
+            }
         }
-        return null
     }
+
 }
 
 /** Keeps the tunnel alive with a visible notification while VPN is on. */

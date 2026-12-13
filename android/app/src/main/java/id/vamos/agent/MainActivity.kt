@@ -261,6 +261,17 @@ private fun VamosApp() {
         } else NetworkSupervisorService.stop(context, account.id, stamped.emergencyDisconnected)
     }
 
+    // Prewarm: opening the VPN tab starts the tunnel right away when an
+    // account is ticked, so by the time power is tapped (or an account
+    // opened) bootstrap is already done instead of starting from zero.
+    LaunchedEffect(tab) {
+        if (tab == Tab.VPN && !vpnOn && vpnAccounts.isNotEmpty() &&
+            VamosVpn.state == VamosVpn.State.OFF
+        ) {
+            vpnOn = true; ui.vpnOn = true
+            VamosVpn.start(context, vpnServer)
+        }
+    }
     LaunchedEffect(Unit) {
         accounts.forEachIndexed { index, account ->
             val s = settingsFor(account, index)
@@ -795,31 +806,48 @@ private fun MonitorScreen(
                             ?: "Kuota belum terbaca — buka akun dan login dulu.",
                             color = Muted, fontSize = 12.sp)
                     } else {
-                        quota.weeklyRemainingPercent?.let { sisa ->
-                            QuotaBar(sisa)
-                            Text("Weekly · sisa $sisa%" +
-                                (quota.weeklyUsedPercent?.let { " · terpakai $it%" } ?: "") +
-                                if (quota.weeklyResetText.isNotBlank())
-                                    " · reset ${quota.weeklyResetText}" else "",
-                                color = Ink, fontSize = 12.sp)
+                        // Wording mirrors muse.ai's own usage panel
+                        // exactly (awang's screenshot): "Paket gratis /
+                        // 100% digunakan / Batas mingguan diatur ulang
+                        // pada 14 Des / Token tambahan / 1% digunakan
+                        // (sisa 14 M token) / Tidak pernah kedaluwarsa".
+                        quota.weeklyUsedPercent?.let { used ->
+                            Row(Modifier.fillMaxWidth()) {
+                                Text(quota.planName.ifBlank { "Paket gratis" },
+                                    color = Ink, fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f))
+                                Text("$used% digunakan", color = Ink,
+                                    fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
+                            if (quota.weeklyResetText.isNotBlank()) Text(
+                                "Batas mingguan diatur ulang pada " +
+                                    quota.weeklyResetText,
+                                color = Muted, fontSize = 12.sp)
+                            QuotaBar(used)
                         }
                         if (quota.additionalUsedPercent != null ||
                             quota.additionalBalanceTokens != null ||
                             quota.additionalLeftText.isNotBlank()) {
-                            val sisaPct = quota.additionalRemainingPercent
-                            if (sisaPct != null) QuotaBar(sisaPct)
-                            Text(buildString {
-                                append("Additional")
-                                quota.additionalUsedPercent?.let {
-                                    append(" · terpakai $it%") }
-                                sisaPct?.let { append(" · sisa $it%") }
-                                quota.additionalBalanceTokens?.let {
-                                    append(" · sisa ${formatTokens(it)} token") }
-                                    ?: quota.additionalLeftText.takeIf { it.isNotBlank() }
-                                        ?.let { append(" · sisa $it") }
-                                quota.additionalUsedTokens?.let {
-                                    append(" · terpakai ${formatTokens(it)} token") }
-                            }, color = Ink, fontSize = 12.sp)
+                            Row(Modifier.fillMaxWidth()) {
+                                Text("Token tambahan", color = Ink,
+                                    fontSize = 13.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f))
+                                Text(buildString {
+                                    quota.additionalUsedPercent?.let {
+                                        append("$it% digunakan") }
+                                    val sisa = quota.additionalBalanceTokens?.let {
+                                        "sisa ${formatTokens(it)} token" }
+                                        ?: quota.additionalLeftText
+                                            .takeIf { it.isNotBlank() }
+                                    if (sisa != null) append(" ($sisa)")
+                                }, color = Ink, fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold)
+                            }
+                            if (quota.additionalPermanent) Text(
+                                "Tidak pernah kedaluwarsa",
+                                color = Muted, fontSize = 12.sp)
+                            quota.additionalUsedPercent?.let { QuotaBar(it) }
                         }
                     }
                     Row {
@@ -839,12 +867,13 @@ private fun MonitorScreen(
 }
 
 @Composable
-private fun QuotaBar(remainingPercent: Int) {
+/** Bar fills by USED percent, like muse.ai's own usage panel. */
+private fun QuotaBar(usedPercent: Int) {
     Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
         .background(Edge)) {
-        Box(Modifier.fillMaxWidth(remainingPercent.coerceIn(0, 100) / 100f)
+        Box(Modifier.fillMaxWidth(usedPercent.coerceIn(0, 100) / 100f)
             .height(5.dp).clip(RoundedCornerShape(3.dp))
-            .background(if (remainingPercent <= 0) Danger else Amber))
+            .background(if (usedPercent >= 100) Danger else Amber))
     }
 }
 
