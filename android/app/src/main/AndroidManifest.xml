@@ -1,11 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Only permission: load muse.ai inside each isolated WebView profile.
-         No install-packages, no notifications, no storage, no contacts. -->
+    <!-- INTERNET: load muse.ai inside each isolated WebView profile.
+         FOREGROUND_SERVICE(+DATA_SYNC): supervisor keeps an account's
+         loopback proxy alive with a visible notification while active.
+         POST_NOTIFICATIONS: show that notification on Android 13+.
+         No install-packages, no storage, no contacts, no VPN service. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
+        android:name=".VamosApplication"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -13,6 +21,8 @@
         android:theme="@style/Theme.VamosAgent"
         android:usesCleartextTraffic="false">
 
+        <!-- Main process: account list + settings only. Never creates a
+             WebView, so it never touches a browser data directory. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
@@ -23,5 +33,41 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- P4.1 per-account browser slots. ProxyController overrides are
+             process-wide, so each slot is its own process with its own
+             WebView data directory suffix (set in VamosApplication).
+             Network mode/on-off/emergency-disconnect in one slot cannot
+             affect an account in the other slot. -->
+        <activity
+            android:name=".browser.AccountBrowserActivityA"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":browser_a"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".browser.AccountBrowserActivityB"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":browser_b"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Supervisor foreground services, one per browser slot process:
+             keep that slot's per-account loopback forwarders (lanes
+             A-D, ports 18081-18084) alive with a notification while a
+             connection is active. Loopback only, not a VPN. -->
+        <service
+            android:name=".network.NetworkSupervisorServiceA"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            android:process=":browser_a" />
+        <service
+            android:name=".network.NetworkSupervisorServiceB"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            android:process=":browser_b" />
     </application>
 </manifest>

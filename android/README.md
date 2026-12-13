@@ -21,6 +21,14 @@ aplikasi pengelola akun lain. Lapisan GM/broadcast tersembunyi di label tugas op
   sesi WebView aktif.
 - Manifest minim: hanya izin INTERNET, `allowBackup=false`, cleartext mati,
   tanpa izin install paket/notifikasi.
+- `network/` (P2 Network Manager) — konfigurasi proxy per akun dipisah dari
+  status aktual jujur (`configured` ≠ `applied` ≠ `verified`), `VpnState` /
+  `ProxyState` / `NetworkEvent`, Emergency Disconnect + auto-reconnect
+  berbatas sebagai state machine teruji, panel Network & Security sederhana
+  tanpa klaim anti-ban. Password proxy hanya di memori: tidak di log,
+  snapshot, ekspor, atau penyimpanan. Endpoint nyata belum diintegrasikan —
+  menunggu persetujuan Awang; tunnel belum aktif. Audit P0:
+  `docs/ANDROID-AUDIT.md`.
 
 ## Status jujur build
 

@@ -12,7 +12,12 @@ data class MonitorSnapshot(
     val activeWebViews: Int,
 )
 
-fun readMonitor(context: Context, activeWebViews: Int): MonitorSnapshot {
+/**
+ * [profileCount] is the number of accounts (each owns one isolated profile
+ * in its browser slot). The main process must not query ProfileStore: since
+ * P4.1 profiles live in the browser processes' data directories.
+ */
+fun readMonitor(context: Context, activeWebViews: Int, profileCount: Int): MonitorSnapshot {
     val runtime = Runtime.getRuntime()
     val heapUsed = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)
     val heapMax = runtime.maxMemory() / (1024 * 1024)
@@ -30,7 +35,7 @@ fun readMonitor(context: Context, activeWebViews: Int): MonitorSnapshot {
         appHeapUsedMb = heapUsed,
         appHeapMaxMb = heapMax,
         deviceRamUsedPercent = ramPercent,
-        profileCount = ProfileGate.existingProfileNames().size,
+        profileCount = profileCount,
         activeWebViews = activeWebViews,
     )
 }
