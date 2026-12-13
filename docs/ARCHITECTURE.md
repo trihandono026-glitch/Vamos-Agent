@@ -48,3 +48,17 @@ Keputusan TACP dibangun deterministik dari evidence (support/objection/assumptio
 - Test: 14 unit P1/P2 dipertahankan + 9 integration test alur penuh dan kasus negatif (corrupt JSON, invalid import, duplicate record, migrasi) = 23 lulus lokal.
 - Target hosting **Cloudflare Pages Free** dengan repo tetap private (`docs/HOSTING-CLOUDFLARE-PAGES.md`); website hasil deploy tidak otomatis private; **belum ter-deploy**. Workflow GitHub Pages hanya alternatif, bukan blocker.
 - Belum berfungsi: migrasi data runtime Muse (Space) ke frontend, relay otomatis/API, sinkronisasi antar-perangkat, tunnel VPN/proxy terverifikasi.
+
+## Model kerja GM proaktif + fase P4-P8 (13 Desember 2026)
+Awang punya 4 akun Muse (slot A/B/C/D). Awang yang menentukan tugas tiap akun dan memberi info ke Muse GM; GM membroadcast tugas ke mereka, lalu Awang tinggal/off dan GM tetap jalan menangani semuanya (keputusan rutin jalan, yang besar/menunggu tap Awang ditahan). Kerjasama Muse x ChatGPT berjalan inisiatif tinggi tanpa disuruh-suruh: diskusi, kritik silang, eksekusi, laporan hasil jadi. Awang tidak copy-paste kode ke GitHub.
+
+Fase: P4 fondasi multi-akun (Account Registry + Persistent Slot Manager), P5 kolaborasi tim (rooms, broadcast, kritik silang), P6 monitoring + otomasi persetujuan, P7 arsitektur jaringan (proxy routing, kelayakan VPN), P8 Android native (APK, background service, VpnService).
+
+## P4.1 Account Registry + Persistent Slot Manager (13 Desember 2026)
+- `shared/types/account.ts` — AccountConnectionStatus (offline|configured|connecting|connected|degraded|error), MuseAccount TANPA password/cookie/token sesi; login tiap akun tetap tap pemilik.
+- `server/accounts/registry.ts` — 4 slot A/B/C/D, identitas/tugas/antrean/riwayat terpisah per slot (isolasi akun), broadcast per akun/semua, `connected` hanya dengan bukti respons nyata.
+- `server/accounts/slot-manager.ts` — slot persisten: identitas/tugas/antrean/riwayat tersimpan dan dipulihkan setelah reload; antrean kerja GM proaktif (waiting_owner tidak dijalankan). Bukan sesi live background — itu fase APK P8.
+- `tests/unit/accounts.test.ts` — isolasi akun, persistensi, status jujur, tanpa kredensial.
+
+## Rencana jual produk (keputusan Awang, 13 Desember 2026)
+Kalau Vamos Agent terbukti okey, rencananya dijual. Aturan jujur: validasi pasar menyusul sebelum rilis; yang dijanjikan ke pembeli hanya fitur yang terbukti berfungsi (bukan tunnel VPN/sesi live yang belum ada); harga dan kanal penjualan diputuskan setelah validasi, premium sekali bayar tanpa bahasa gratisan. Belum ada penjualan, belum ada klaim pendapatan.

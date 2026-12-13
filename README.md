@@ -22,6 +22,7 @@ Keputusan strategis wajib cross-check: analisis ChatGPT dan Gemini independen, l
 - `shared/types/` — kontrak Participant/Channel/Message/DecisionRecord, orkestrasi (RunStatus/RelayTask/ProviderResponse), provider adapter, events
 - `server/orchestration/` — DiscussionOrchestrator, policy, state machine, store (P1)
 - `server/providers/relay/` — ManualRelayAdapter (relay via browser oleh Muse)
+- `server/accounts/` — P4.1 Account Registry + Persistent Slot Manager: 4 slot A/B/C/D terisolasi, connected hanya dengan bukti, tanpa kredensial
 - `server/decisions/` — Decision Engine TACP P2: builder deterministik dari evidence, validator, store + ekspor/impor JSON
 - `shared/types/evidence.ts`, `shared/types/decision.ts` — Evidence dan status persetujuan manusia
 - `tests/` — 14 unit test P1/P2 + 10 integration test frontend (alur diskusi→relay→keputusan, migrasi, corrupt/invalid/duplicate, model 4 akun A/B/C/D + broadcast GM)
@@ -35,6 +36,9 @@ Keputusan strategis wajib cross-check: analisis ChatGPT dan Gemini independen, l
 - Panel VPN/proxy menyimpan konfigurasi, tetapi tunnel belum aktif/terverifikasi; halaman web tidak menjalankan VPN sungguhan.
 - Relay ke ChatGPT dan Gemini dilakukan Muse lewat browser, bukan lewat API. Tidak ada API key provider yang tersambung.
 - Format web dulu, APK menyusul bila terbukti kepakai.
+
+## Model kerja + rencana jual
+Awang menentukan tugas 4 akun Muse (A/B/C/D), Muse GM broadcast dan menangani semuanya saat Awang off, kerjasama Muse x ChatGPT inisiatif tinggi tanpa disuruh. Fase P4-P8 di `docs/ARCHITECTURE.md`. Kalau terbukti okey produk ini rencananya dijual: validasi pasar menyusul, janji hanya fitur terbukti.
 
 ## Prinsip Zero-Cost First
 Semua dibangun tanpa modal: tanpa API berbayar, tanpa server/database berbayar. Penyimpanan lokal (in-memory untuk test, IndexedDB untuk browser), relay ChatGPT/Gemini via browser, ekspor/impor JSON untuk backup. Fitur berbayar hanya bila Awang menyetujui eksplisit.
