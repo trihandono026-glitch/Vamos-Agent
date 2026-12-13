@@ -1,22 +1,25 @@
 "use strict";
-/* Vamos Agent — frontend statis mandiri (P3).
-   Data lokal browser (localStorage). Relay manual oleh Muse lewat browser,
-   bukan API dan bukan real-time. Tunnel VPN/proxy belum aktif/terverifikasi. */
-const KEY = "vamos-agent-v1";
+/* Vamos Agent — frontend statis mandiri (P3.1+P3.2).
+   Penyimpanan: IndexedDB utama (storage.js), migrasi aman dari
+   localStorage v1, impor JSON divalidasi sebelum menimpa.
+   Logika diskusi/keputusan: port browser P1/P2 (core.js) — bukan impor
+   langsung modul TS server. Relay manual oleh Muse lewat browser,
+   bukan API dan bukan real-time. Tunnel VPN/proxy belum terverifikasi. */
 const CHANNELS = ["Strategi Umum", "Produk Digital", "Sekejap Fakta", "Clipper",
   "AnimasiKita", "Game Warung", "Vamos Agent"];
 const TEAM = [
-  ["Awang", "CEO / product owner", "keputusan akhir", "#d4af5f"],
-  ["Muse", "GM / orchestrator / QC", "relay manual", "#2dd4bf"],
-  ["ChatGPT", "Sparring strategi & arsitektur", "relay manual", "#7dd3fc"],
-  ["Gemini", "Sparring riset & kritik", "relay manual", "#c4b5fd"],
-  ["Muse · Sekejap Fakta", "Project agent", "terdaftar", "#fca5a5"],
-  ["Muse · Produk Digital", "Project agent", "terdaftar", "#fcd34d"],
-  ["Muse · Blox Rush", "Project agent", "terdaftar", "#86efac"],
-  ["Muse · ClipKatha", "Project agent", "terdaftar", "#f9a8d4"],
-  ["Muse · Nada Momen", "Project agent", "terdaftar", "#93c5fd"],
-  ["Muse · AnimasiKita", "Project agent", "terdaftar", "#fdba74"]
+  ["awang", "Awang", "CEO / product owner", "keputusan akhir", "#d4af5f"],
+  ["muse", "Muse", "GM / orchestrator / QC", "relay manual", "#2dd4bf"],
+  ["chatgpt", "ChatGPT", "Sparring strategi & arsitektur", "relay manual", "#7dd3fc"],
+  ["gemini", "Gemini", "Sparring riset & kritik", "relay manual", "#c4b5fd"],
+  ["muse-sekejap-fakta", "Muse · Sekejap Fakta", "Project agent", "terdaftar", "#fca5a5"],
+  ["muse-produk-digital", "Muse · Produk Digital", "Project agent", "terdaftar", "#fcd34d"],
+  ["muse-blox-rush", "Muse · Blox Rush", "Project agent", "terdaftar", "#86efac"],
+  ["muse-clipkatha", "Muse · ClipKatha", "Project agent", "terdaftar", "#f9a8d4"],
+  ["muse-nada-momen", "Muse · Nada Momen", "Project agent", "terdaftar", "#93c5fd"],
+  ["muse-animasikita", "Muse · AnimasiKita", "Project agent", "terdaftar", "#fdba74"]
 ];
+const nameOf = (id) => (TEAM.find((t) => t[0] === id) || [id, id])[1];
 const PROJECTS = [
   ["Sekejap Fakta", "Slot 12.00 & 19.00 WIB, uji 2 video/hari menuju monetisasi."],
   ["Produk Digital", "Eksperimen hero 72 Prompt AI Foto; funnel Lynk 68 → 18 → Rp0."],
@@ -25,7 +28,7 @@ const PROJECTS = [
   ["Nada Momen", "Uji kepercayaan: gerbang ≥40% stayed + 500 views per klip QC."],
   ["AnimasiKita", "Film penuh + Shorts teaser sebagai umpan; komentar dibalas nightly."]
 ];
-const DECISIONS = [
+const SEED_DECISIONS = [
   ["Validasi kanal trafik dulu", "100–200 klik relevan ke Lynk sebelum optimasi konversi.",
    "ChatGPT awalnya fokus konversi; Gemini mengkritik trafik nol. Muse memutuskan gabungan keduanya."],
   ["Hero: 72 Prompt AI Foto", "Satu produk hero 7 hari (13–19 Des), promosi banyak produk dihentikan.",
@@ -33,23 +36,28 @@ const DECISIONS = [
   ["Vamos Agent Zero-Cost First", "Web dulu, tanpa modal: tanpa API/server/VPN berbayar; APK menyusul.",
    "Perintah Awang 13 Des 2026; ChatGPT menyusun P0–P3, Muse mengeksekusi."]
 ];
-const seed = () => ({
-  channel: "Vamos Agent",
-  messages: [
-    { channel: "Vamos Agent", who: "Muse", text: "Vamos Agent dibangun web dulu, repo GitHub trihandono026-glitch/Vamos-Agent. Panel VPN/proxy konfigurasi saja, tunnel belum terverifikasi.", at: "13 Des 2026", status: "catatan" },
-    { channel: "Vamos Agent", who: "ChatGPT", text: "Revisi: fondasi dulu (P0), orkestrator (P1), decision engine (P2), lepas dari runtime (P3). Sepuluh kartu bukan berarti sepuluh AI bekerja.", at: "13 Des 2026", status: "relay manual" },
-    { channel: "Strategi Umum", who: "Gemini", text: "Optimasi konversi di trafik nol itu sia-sia; validasi satu kanal trafik dulu.", at: "12 Des 2026", status: "relay manual" }
-  ],
-  network: { region: "Indonesia", protocol: "WireGuard", profile: "", proxyType: "HTTP",
-    proxyHost: "", proxyPort: "", mode: "Round-table", cross: true, journal: true }
-});
-let state;
-try { state = JSON.parse(localStorage.getItem(KEY)) || seed(); }
-catch (e) { state = seed(); }
-const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+const seedMessages = () => ([
+  { channel: "Vamos Agent", who: "Muse", text: "Vamos Agent dibangun web dulu, repo GitHub trihandono026-glitch/Vamos-Agent. Panel VPN/proxy konfigurasi saja, tunnel belum terverifikasi.", at: "13 Des 2026", status: "catatan" },
+  { channel: "Vamos Agent", who: "ChatGPT", text: "Revisi: fondasi dulu (P0), orkestrator (P1), decision engine (P2), lepas dari runtime (P3). Sepuluh kartu bukan berarti sepuluh AI bekerja.", at: "13 Des 2026", status: "relay manual" },
+  { channel: "Strategi Umum", who: "Gemini", text: "Optimasi konversi di trafik nol itu sia-sia; validasi satu kanal trafik dulu.", at: "12 Des 2026", status: "relay manual" }
+]);
+const defaultNetwork = () => ({ region: "Indonesia", protocol: "WireGuard", profile: "",
+  proxyType: "HTTP", proxyHost: "", proxyPort: "", mode: "Round-table", cross: true, journal: true });
+
+const storage = VamosStorage.createBrowserStorage(window);
+let state = null;
+let orch = null, relay = null, store = null;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+async function save() { await storage.save(state); }
+function setupOrchestrator() {
+  store = new VamosCore.StateOrchestrationStore(state);
+  relay = new VamosCore.ManualRelayAdapter();
+  const providers = new Map(TEAM.map(([id]) => [id, "manual-relay"]));
+  orch = new VamosCore.DiscussionOrchestrator(store,
+    new Map([["manual-relay", relay]]), providers);
+}
 
 document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
   document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("active", x === b));
@@ -59,11 +67,12 @@ document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("cli
 
 function renderChannels() {
   $("#channels").innerHTML = CHANNELS.map((c) => {
-    const pending = state.messages.filter((m) => m.channel === c && m.status === "menunggu diteruskan").length;
-    return `<button data-channel="${esc(c)}" class="${c === state.channel ? "active" : ""}"># ${esc(c)}${pending ? ` (${pending} menunggu)` : ""}</button>`;
+    const pending = state.tasks.filter((t) => t.channelId === c &&
+      (t.status === "pending_relay" || t.status === "dispatched")).length;
+    return `<button data-channel="${esc(c)}" class="${c === state.channel ? "active" : ""}"># ${esc(c)}${pending ? ` (${pending} antre relay)` : ""}</button>`;
   }).join("");
-  document.querySelectorAll("[data-channel]").forEach((b) => b.addEventListener("click", () => {
-    state.channel = b.dataset.channel; save(); renderChannels(); renderMessages();
+  document.querySelectorAll("[data-channel]").forEach((b) => b.addEventListener("click", async () => {
+    state.channel = b.dataset.channel; await save(); renderChannels(); renderMessages(); renderQueue();
   }));
 }
 function renderMessages() {
@@ -75,41 +84,113 @@ function renderMessages() {
     </article>`).join("")
     : `<p class="note">Belum ada pesan di channel ini.</p>`;
 }
-$("#compose").addEventListener("submit", (e) => {
+function renderQueue() {
+  const open = state.tasks.filter((t) => t.channelId === state.channel &&
+    (t.status === "pending_relay" || t.status === "dispatched"));
+  $("#relay-queue").innerHTML = open.length ? open.map((t) => `
+    <div class="card"><h3>${esc(nameOf(t.participantId))} · putaran ${t.round} · ${esc(t.kind)}</h3>
+    <p>${esc(t.prompt)}</p><span class="tag gold">${esc(t.status)} · relay manual Muse</span></div>`).join("")
+    : `<p class="note">Tidak ada tugas relay terbuka di channel ini.</p>`;
+  $("#response-task").innerHTML = open.map((t) =>
+    `<option value="${esc(t.id)}">${esc(nameOf(t.participantId))} · putaran ${t.round} · ${esc(t.status)}</option>`).join("");
+}
+function renderDecisions() {
+  const built = state.decisions.map((d) => {
+    const v = VamosCore.validateDecision(d);
+    return `<div class="card"><h3>${esc(d.record.title)}</h3><p>${esc(d.record.decision)}</p>
+      ${d.record.disagreements.length ? `<p>Sanggahan/perbedaan: ${esc(d.record.disagreements.join("; "))}</p>` : ""}
+      <span class="tag">${esc(d.approvalStatus)} · ${v.objections.length} sanggahan · TACP</span></div>`;
+  }).join("");
+  $("#decisions").innerHTML = built + SEED_DECISIONS.map(([title, body, note]) => `
+    <div class="card"><h3>${esc(title)}</h3><p>${esc(body)}</p><p>${esc(note)}</p>
+    <span class="tag">catatan TACP · persetujuan akhir Awang</span></div>`).join("");
+  $("#evidence-list").innerHTML = state.evidence.length ? state.evidence.map((e) =>
+    `<p class="note">[${esc(e.type)}] ${esc(nameOf(e.participantId))}: ${esc(e.statement)}</p>`).join("")
+    : `<p class="note">Belum ada evidence tersimpan.</p>`;
+}
+
+$("#compose").addEventListener("submit", async (e) => {
   e.preventDefault();
   const text = $("#draft").value.trim(); if (!text) return;
-  state.messages.push({ channel: state.channel, who: "Awang", to: $("#recipient").value,
-    text, at: new Date().toLocaleString("id-ID"), status: "menunggu diteruskan" });
-  $("#draft").value = ""; save(); renderChannels(); renderMessages();
+  const recipient = $("#recipient").value;
+  const participantIds = recipient === "semua" ? ["chatgpt", "gemini"] : [recipient];
+  state.messages.push({ channel: state.channel, who: "Awang",
+    to: participantIds.map(nameOf).join(", "), text,
+    at: new Date().toLocaleString("id-ID"), status: "instruksi tersimpan" });
+  const run = await orch.createRun({ channelId: state.channel, topic: text.slice(0, 80),
+    participantIds, prompt: text });
+  await orch.dispatchPending(run.id); // masuk antrean relay manual, bukan API
+  $("#draft").value = ""; await save();
+  renderChannels(); renderMessages(); renderQueue();
+});
+$("#response-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const taskId = $("#response-task").value, body = $("#response-body").value.trim();
+  const task = state.tasks.find((t) => t.id === taskId);
+  if (!task || !body) { $("#response-status").textContent = "Pilih tugas dan isi balasan dulu."; return; }
+  try {
+    const response = { taskId, participantId: task.participantId, body,
+      kind: task.kind, receivedAt: new Date().toISOString() };
+    relay.submitResponse(response);
+    const received = await orch.receiveResponse(response);
+    VamosCore.saveResponseMessage(state, received, response, nameOf(task.participantId));
+    await orch.dispatchPending(task.runId); // putaran kritik silang bila terbentuk
+    $("#response-body").value = ""; await save();
+    $("#response-status").textContent = "Balasan tervalidasi dan tersimpan sebagai pesan.";
+    renderChannels(); renderMessages(); renderQueue();
+  } catch (err) { $("#response-status").textContent = "Ditolak: " + err.message; }
+});
+$("#evidence-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    VamosCore.addEvidence(state, VamosCore.createEvidence({
+      participantId: $("#evidence-who").value, type: $("#evidence-type").value,
+      statement: $("#evidence-text").value, source: "frontend manual" }));
+    $("#evidence-text").value = ""; await save(); renderDecisions();
+  } catch (err) { $("#decision-status").textContent = "Ditolak: " + err.message; }
+});
+$("#decision-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const draft = VamosCore.buildDecision({
+      id: VamosCore.nextId("dec"), channelId: state.channel,
+      title: $("#decision-title").value.trim(), decision: $("#decision-body").value.trim(),
+      rationale: $("#decision-rationale").value.trim(),
+      testPlan: $("#decision-test").value.trim(), decidedBy: "awang",
+      successMetrics: $("#decision-metrics").value.split(",").map((x) => x.trim()).filter(Boolean),
+    }, state.evidence);
+    const v = VamosCore.saveDecision(state, draft);
+    await save(); renderDecisions();
+    $("#decision-status").textContent = "Keputusan tersimpan (pending_human, " +
+      v.objections.length + " sanggahan ditampilkan).";
+  } catch (err) { $("#decision-status").textContent = "Ditolak: " + err.message; }
 });
 
-$("#team").innerHTML = TEAM.map(([name, role, status, color]) => `
+$("#team").innerHTML = TEAM.map(([, name, role, status, color]) => `
   <div class="card person"><div class="avatar" style="background:${color}">${esc(name[0])}</div>
   <div><h3>${esc(name)}</h3><p>${esc(role)}</p><span class="tag teal">${esc(status)}</span></div></div>`).join("");
 $("#projects").innerHTML = PROJECTS.map(([name, desc]) => `
   <div class="card"><h3>${esc(name)}</h3><p>${esc(desc)}</p>
   <span class="tag gold">status manual · 13 Des 2026</span></div>`).join("");
-$("#decisions").innerHTML = DECISIONS.map(([title, body, note]) => `
-  <div class="card"><h3>${esc(title)}</h3><p>${esc(body)}</p><p>${esc(note)}</p>
-  <span class="tag">TACP · persetujuan akhir Awang</span></div>`).join("");
 
-const net = state.network || seed().network;
-$("#net-region").value = net.region; $("#net-protocol").value = net.protocol;
-$("#net-profile").value = net.profile || ""; $("#net-proxy-type").value = net.proxyType;
-$("#net-proxy-host").value = net.proxyHost || ""; $("#net-proxy-port").value = net.proxyPort || "";
-$("#room-mode").value = net.mode; $("#room-cross").checked = !!net.cross;
-$("#room-journal").checked = !!net.journal;
-$("#network-form").addEventListener("submit", (e) => {
+function fillNetwork() {
+  const net = state.network || defaultNetwork();
+  $("#net-region").value = net.region; $("#net-protocol").value = net.protocol;
+  $("#net-profile").value = net.profile || ""; $("#net-proxy-type").value = net.proxyType;
+  $("#net-proxy-host").value = net.proxyHost || ""; $("#net-proxy-port").value = net.proxyPort || "";
+  $("#room-mode").value = net.mode; $("#room-cross").checked = !!net.cross;
+  $("#room-journal").checked = !!net.journal;
+}
+$("#network-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   state.network = { region: $("#net-region").value, protocol: $("#net-protocol").value,
     profile: $("#net-profile").value.trim(), proxyType: $("#net-proxy-type").value,
     proxyHost: $("#net-proxy-host").value.trim(), proxyPort: $("#net-proxy-port").value,
     mode: $("#room-mode").value, cross: $("#room-cross").checked, journal: $("#room-journal").checked };
-  save(); $("#network-saved").textContent = "Pengaturan tersimpan lokal. Tunnel tetap belum terverifikasi.";
+  await save(); $("#network-saved").textContent = "Pengaturan tersimpan lokal. Tunnel tetap belum terverifikasi.";
 });
-
-$("#export-btn").addEventListener("click", () => {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
+$("#export-btn").addEventListener("click", async () => {
+  const blob = new Blob([await storage.exportJSON()], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob); a.download = "vamos-agent-export.json"; a.click();
   URL.revokeObjectURL(a.href);
@@ -118,16 +199,34 @@ $("#export-btn").addEventListener("click", () => {
 $("#import-file").addEventListener("change", async (e) => {
   const file = e.target.files[0]; if (!file) return;
   try {
-    const data = JSON.parse(await file.text());
-    if (!data || !Array.isArray(data.messages)) throw new Error("format tidak dikenal");
-    state = Object.assign(seed(), data); save();
-    $("#data-status").textContent = "Impor berhasil. Muat ulang halaman untuk melihat semuanya.";
-    renderChannels(); renderMessages();
-  } catch (err) { $("#data-status").textContent = "Impor gagal: " + err.message; }
+    state = await storage.importJSON(await file.text()); // validasi sebelum menimpa
+    setupOrchestrator();
+    $("#data-status").textContent = "Impor tervalidasi dan tersimpan.";
+    renderChannels(); renderMessages(); renderQueue(); renderDecisions(); fillNetwork();
+  } catch (err) {
+    $("#data-status").textContent = "Impor gagal, data lama utuh: " + err.message;
+  }
 });
-$("#reset-btn").addEventListener("click", () => {
-  state = seed(); save(); renderChannels(); renderMessages();
+$("#reset-btn").addEventListener("click", async () => {
+  state = VamosStorage.emptyState();
+  state.messages = seedMessages(); state.network = defaultNetwork();
+  setupOrchestrator(); await save();
+  renderChannels(); renderMessages(); renderQueue(); renderDecisions(); fillNetwork();
   $("#data-status").textContent = "Data lokal direset ke contoh awal.";
 });
 
-renderChannels(); renderMessages();
+(async function init() {
+  const migration = await VamosStorage.migrateFromLocalStorage(storage, window.localStorage);
+  state = migration.state || await storage.load();
+  if (!state) {
+    state = VamosStorage.emptyState();
+    state.messages = seedMessages(); state.network = defaultNetwork();
+    await save();
+  }
+  if (!state.network) state.network = defaultNetwork();
+  setupOrchestrator();
+  $("#storage-status").textContent = "Penyimpanan: " + storage.kind +
+    " · skema v" + VamosStorage.SCHEMA_VERSION +
+    (migration.migrated ? " · migrasi localStorage v1 terverifikasi (backup lama dipertahankan)" : "");
+  renderChannels(); renderMessages(); renderQueue(); renderDecisions(); fillNetwork();
+})();

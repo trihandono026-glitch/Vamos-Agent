@@ -13,7 +13,7 @@
     <div class="logo" aria-hidden="true">V</div>
     <div>
       <h1>Vamos Agent</h1>
-      <p>10 peserta · relay manual via Muse · data lokal browser</p>
+      <p>10 peserta · relay manual via Muse · IndexedDB lokal</p>
     </div>
   </div>
   <span class="badge badge-warn" title="Frontend statis mandiri; bukan koneksi API live">STATIS · RELAY MANUAL</span>
@@ -37,19 +37,32 @@
 <main>
   <section id="tab-diskusi" class="panel active">
     <div class="channels" id="channels" aria-label="Channel diskusi"></div>
-    <p class="note">Pesan tersimpan lokal di browser ini (localStorage). Status
-    <strong>menunggu diteruskan</strong> berarti Muse meneruskan manual lewat
-    browser ke ChatGPT/Gemini — bukan real-time, bukan API.</p>
+    <p class="note">Pesan dan tugas relay tersimpan lokal di browser ini
+    (IndexedDB; migrasi aman dari localStorage lama). Instruksi membuat run
+    diskusi + tugas <strong>pending_relay/dispatched</strong> lewat orkestrator
+    P1 (port browser); Muse meneruskan manual lewat browser ke
+    ChatGPT/Gemini — bukan real-time, bukan API.</p>
+    <p class="note" id="storage-status" role="status"></p>
     <div class="messages" id="messages" aria-live="polite"></div>
     <form class="compose" id="compose">
       <label class="sr" for="recipient">Tujuan</label>
       <select id="recipient">
-        <option>Semua peserta</option><option>ChatGPT</option><option>Gemini</option>
-        <option>Muse GM</option><option>Awang (CEO)</option>
+        <option value="semua">ChatGPT + Gemini</option><option value="chatgpt">ChatGPT</option>
+        <option value="gemini">Gemini</option><option value="muse">Muse GM</option>
       </select>
       <label class="sr" for="draft">Pesan</label>
       <textarea id="draft" rows="2" placeholder="Tulis instruksi atau pesan…" required></textarea>
       <button type="submit" class="primary">Simpan &amp; antre relay</button>
+    </form>
+    <h2>Antrean relay</h2>
+    <div class="grid" id="relay-queue"></div>
+    <form class="compose" id="response-form">
+      <label>Tugas yang dibalas
+        <select id="response-task"></select></label>
+      <label>Balasan peserta (ditempel Muse setelah relay browser)
+        <textarea id="response-body" rows="3" placeholder="Tempel balasan ChatGPT/Gemini…"></textarea></label>
+      <button type="submit" class="primary">Validasi &amp; simpan balasan</button>
+      <span id="response-status" class="saved" role="status"></span>
     </form>
   </section>
 
@@ -60,6 +73,29 @@
     <p class="note">Panel TACP: alasan, asumsi, risiko, metrik, cara uji.
     Perbedaan pendapat dicatat, tidak disembunyikan. Persetujuan akhir milik Awang.</p>
     <div class="grid" id="decisions"></div>
+    <h2>Evidence &amp; bangun keputusan (P2)</h2>
+    <div id="evidence-list"></div>
+    <form class="compose" id="evidence-form">
+      <label>Peserta
+        <select id="evidence-who"><option value="chatgpt">ChatGPT</option>
+        <option value="gemini">Gemini</option><option value="muse">Muse GM</option>
+        <option value="awang">Awang</option></select></label>
+      <label>Jenis evidence
+        <select id="evidence-type"><option value="support">support</option>
+        <option value="objection">objection</option><option value="assumption">assumption</option>
+        <option value="risk">risk</option><option value="unknown">unknown</option></select></label>
+      <label>Pernyataan<textarea id="evidence-text" rows="2" required></textarea></label>
+      <button type="submit" class="primary">Simpan evidence</button>
+    </form>
+    <form class="compose" id="decision-form">
+      <label>Judul keputusan<input id="decision-title" type="text" required></label>
+      <label>Keputusan<textarea id="decision-body" rows="2" required></textarea></label>
+      <label>Alasan<textarea id="decision-rationale" rows="2"></textarea></label>
+      <label>Metrik keberhasilan (pisah koma)<input id="decision-metrics" type="text"></label>
+      <label>Cara pengujian<textarea id="decision-test" rows="2"></textarea></label>
+      <button type="submit" class="primary">Bangun &amp; simpan keputusan (pending_human)</button>
+      <span id="decision-status" class="saved" role="status"></span>
+    </form>
   </section>
 
   <section id="tab-kontrol" class="panel">
@@ -96,8 +132,8 @@
 
     <div class="card">
       <h2>Data lokal</h2>
-      <p class="note">Ekspor JSON untuk backup/pindah perangkat. Impor menimpa
-      data lokal saat ini.</p>
+      <p class="note">Ekspor JSON untuk backup/pindah perangkat. Impor divalidasi penuh
+      sebelum menimpa; impor gagal/corrupt tidak merusak data lokal.</p>
       <div class="row">
         <button id="export-btn" class="primary" type="button">Ekspor JSON</button>
         <label class="file-btn">Impor JSON<input id="import-file" type="file" accept="application/json" hidden></label>
@@ -110,6 +146,8 @@
 
 <footer>Vamos Agent · frontend statis mandiri (P3) · Zero-Cost First ·
 relay manual, tunnel belum terverifikasi · lihat docs/RUNTIME-DECOUPLING-AUDIT.md</footer>
+<script src="storage.js"></script>
+<script src="core.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 # Workflow GitHub Pages (siap pasang)
 
-Status 13 Des 2026: file `.github/workflows/pages.yml` belum bisa dipush Muse — integrasi GitHub menolak folder workflow (403 Resource not accessible by integration, dicoba snapshot push dan create_or_update_file). File aslinya ada di salinan lokal `frontend` project; isi lengkapnya di bawah. Cara pasang: beri izin Workflows pada GitHub App, atau buat file `.github/workflows/pages.yml` manual di web GitHub dan tempel isi ini.
+Status 13 Des 2026: workflow ini **alternatif saja, bukan blocker** — target hosting P3 adalah Cloudflare Pages Free dengan repo tetap private (lihat `docs/HOSTING-CLOUDFLARE-PAGES.md`). File `.github/workflows/pages.yml` belum bisa dipush Muse — integrasi GitHub menolak folder workflow (403 Resource not accessible by integration, dicoba snapshot push dan create_or_update_file). File aslinya ada di salinan lokal `frontend` project; isi lengkapnya di bawah. Cara pasang: beri izin Workflows pada GitHub App, atau buat file `.github/workflows/pages.yml` manual di web GitHub dan tempel isi ini.
 
 ```yaml
 name: Deploy Vamos Agent frontend ke GitHub Pages

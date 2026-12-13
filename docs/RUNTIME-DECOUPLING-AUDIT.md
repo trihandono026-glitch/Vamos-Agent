@@ -87,3 +87,21 @@ tanpa server/database berbayar, tanpa modal.
    kelak ada, tanpa mengubah kontrak tipe.
 4. APK menyusul hanya bila web terbukti kepakai (lihat
    `docs/ANDROID-ROADMAP.md`); VPN sungguhan butuh Android VpnService.
+
+## Update P3.1+P3.2 (13 Desember 2026)
+
+- Frontend kini menyimpan data di **IndexedDB** (`frontend/storage.js`,
+  schema versioning) dengan migrasi aman dari localStorage v1: data lama
+  tidak dihapus sebelum verifikasi baca-balik, salinan lama dipertahankan
+  sebagai backup. Impor JSON divalidasi penuh sebelum menimpa.
+- Logika P1/P2 terhubung ke frontend lewat **port browser**
+  (`frontend/core.js`), bukan impor langsung modul TS server: run diskusi,
+  tugas pending_relay/dispatched, respons tervalidasi menjadi pesan,
+  evidence menjadi keputusan pending_human.
+- Target hosting berubah ke **Cloudflare Pages Free** dengan repo tetap
+  private; website hasil deploy tidak otomatis private; belum ter-deploy.
+  Workflow GitHub Pages hanya alternatif, bukan blocker.
+  Lihat `docs/HOSTING-CLOUDFLARE-PAGES.md`.
+- **Migrasi data runtime Muse belum terjadi**: pesan/keputusan di Space
+  `muse-ai-war-room` belum berpindah ke frontend ini; jembatan otomatis
+  belum ada, jalur manualnya ekspor/impor JSON.

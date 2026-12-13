@@ -14,23 +14,24 @@ Keputusan strategis wajib cross-check: analisis ChatGPT dan Gemini independen, l
 
 ## Struktur repo
 - `docs/` — ARCHITECTURE, API-CONTRACT, SECURITY, ANDROID-ROADMAP
-- `frontend/` — frontend statis mandiri P3 (index.html + styles.css + app.js vanilla, data lokal, ekspor/impor JSON)
+- `frontend/` — frontend statis mandiri P3.1+P3.2 (index.html + styles.css + storage.js + core.js + app.js vanilla; IndexedDB + migrasi localStorage aman; port browser logika P1/P2; ekspor/impor JSON tervalidasi)
+- `docs/HOSTING-CLOUDFLARE-PAGES.md` — target hosting Cloudflare Pages Free, repo tetap private; website hasil deploy tidak otomatis private; belum ter-deploy
 - `docs/RUNTIME-DECOUPLING-AUDIT.md` — audit ketergantungan runtime Muse + risiko migrasi (P3)
-- `docs/GITHUB-PAGES-WORKFLOW.md` — workflow Pages siap pasang (push folder workflow ditolak integrasi 403; repo private mungkin butuh plan; visibilitas keputusan Awang)
+- `docs/GITHUB-PAGES-WORKFLOW.md` — workflow GitHub Pages sebagai alternatif saja, bukan blocker (push folder workflow ditolak integrasi 403; repo private mungkin butuh plan)
 - `backend/` — disiapkan untuk API/orchestration/adapter provider (belum dibangun)
 - `shared/types/` — kontrak Participant/Channel/Message/DecisionRecord, orkestrasi (RunStatus/RelayTask/ProviderResponse), provider adapter, events
 - `server/orchestration/` — DiscussionOrchestrator, policy, state machine, store (P1)
 - `server/providers/relay/` — ManualRelayAdapter (relay via browser oleh Muse)
 - `server/decisions/` — Decision Engine TACP P2: builder deterministik dari evidence, validator, store + ekspor/impor JSON
 - `shared/types/evidence.ts`, `shared/types/decision.ts` — Evidence dan status persetujuan manusia
-- `tests/` — disiapkan untuk unit/integration test
+- `tests/` — 14 unit test P1/P2 + 9 integration test frontend (alur diskusi→relay→keputusan, migrasi, corrupt/invalid/duplicate)
 - `android/` — disiapkan untuk APK tahap berikutnya
 - `.env.example` — contoh nama variabel konfigurasi, tanpa token asli
 
 ## Status jujur (13 Desember 2026)
 - UI web Vamos Agent berjalan di runtime Muse sebagai Space `muse-ai-war-room` (header: Vamos Agent), bukan dari repo ini.
 - Data pesan diskusi, keputusan TACP, status project, dan pengaturan tersimpan di runtime Muse.
-- Kode UI Space runtime tidak diekspor ke repo ini; mulai P3 repo punya frontend statis mandiri hasil implementasi ulang (bukan ekspor Space) + audit decoupling. Modul P1/P2 (14 unit test lulus lokal) belum terhubung ke UI mana pun dan backend yang berjalan masih runtime Muse.
+- Kode UI Space runtime tidak diekspor ke repo ini; frontend statis mandiri hasil implementasi ulang (bukan ekspor Space). P3.1+P3.2: frontend terhubung ke port browser logika P1/P2 (`frontend/core.js`, bukan impor langsung modul TS server) dengan penyimpanan IndexedDB (`frontend/storage.js`); 23 test lulus lokal (14 unit + 9 integrasi). Backend yang berjalan untuk UI Space masih runtime Muse; migrasi data runtime ke frontend belum terjadi. Target hosting Cloudflare Pages Free, belum ter-deploy.
 - Panel VPN/proxy menyimpan konfigurasi, tetapi tunnel belum aktif/terverifikasi; halaman web tidak menjalankan VPN sungguhan.
 - Relay ke ChatGPT dan Gemini dilakukan Muse lewat browser, bukan lewat API. Tidak ada API key provider yang tersambung.
 - Format web dulu, APK menyusul bila terbukti kepakai.

@@ -1,15 +1,27 @@
 # Frontend Vamos Agent (statis mandiri, P3)
 
 Frontend statis tanpa build dan tanpa layanan berbayar:
-`index.html` + `styles.css` + `app.js` (vanilla). Buka `index.html` langsung
-di browser, atau sajikan folder ini dengan hosting statis gratis.
+`index.html` + `styles.css` + `storage.js` + `core.js` + `app.js` (vanilla).
+Buka `index.html` langsung di browser, atau sajikan folder ini dengan
+hosting statis gratis (target: Cloudflare Pages Free, lihat
+`docs/HOSTING-CLOUDFLARE-PAGES.md`; belum ter-deploy).
 
 ## Isi
 
 - UI gelap emas/teal mobile-first, tab Diskusi/Tim/Project/Keputusan/Kontrol
 - Papan skor angka nyata terakhir dicatat manual (13 Des 2026), bukan live
-- 10 peserta, 7 channel, compose pesan tersimpan lokal (localStorage)
-  berstatus **menunggu diteruskan** (relay manual oleh Muse lewat browser)
+- 10 peserta, 7 channel; instruksi membuat run diskusi + tugas relay
+  (pending_relay → dispatched) lewat orkestrator P1, balasan ditempel
+  manual lalu tervalidasi dan tersimpan sebagai pesan; kritik silang
+  putaran 2 terbentuk otomatis sesuai policy
+- Penyimpanan IndexedDB utama dengan schema versioning (`storage.js`);
+  migrasi aman dari localStorage v1 (data lama tidak dihapus sebelum
+  verifikasi baca-balik, salinan lama dipertahankan sebagai backup);
+  impor JSON divalidasi penuh sebelum menimpa, impor gagal/corrupt tidak
+  merusak data
+- Tab Keputusan: evidence (support/objection/assumption/risk/unknown) dan
+  bangun keputusan TACP deterministik (P2), sanggahan ditampilkan,
+  status pending_human sampai Awang menyetujui
 - Panel Network & Privacy: konfigurasi region/VPN/proxy tersimpan lokal,
   status **CONFIGURED · NOT CONNECTED** — tunnel belum aktif/terverifikasi,
   password proxy tidak disimpan
@@ -21,8 +33,11 @@ di browser, atau sajikan folder ini dengan hosting statis gratis.
   (`muse-ai-war-room`); data Space tidak ikut otomatis — pindah lewat JSON.
 - Tidak ada peserta AI yang menjawab otomatis dari halaman ini; relay tetap
   manual, bukan API, bukan real-time.
-- Modul orkestrasi P1 dan Decision Engine P2 belum terpasang ke frontend ini.
-- Workflow GitHub Pages disiapkan di `docs/GITHUB-PAGES-WORKFLOW.md` (push folder workflow ditolak integrasi 403, izin Workflows belum ada), dan repo
-  private umumnya butuh plan berbayar untuk Pages; visibilitas repo adalah
-  keputusan Awang dan tidak diubah Muse. Lihat
+- `core.js` adalah **port browser** logika P1/P2 dari modul TS server,
+  bukan impor langsung; aturan disamakan dan dijaga integration test
+  (`tests/integration/frontend-flow.test.js`).
+- Target hosting Cloudflare Pages Free dengan repo tetap private; website
+  hasil deploy tidak otomatis private dan belum ter-deploy. Workflow
+  GitHub Pages (`docs/GITHUB-PAGES-WORKFLOW.md`) hanya alternatif, bukan
+  blocker. Lihat `docs/HOSTING-CLOUDFLARE-PAGES.md` dan
   `docs/RUNTIME-DECOUPLING-AUDIT.md`.

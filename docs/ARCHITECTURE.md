@@ -40,3 +40,11 @@ Prinsip orkestrasi: setiap provider punya adapter sendiri; bila koneksi ke seora
 
 ## Decision Engine (P2) + Zero-Cost First
 Keputusan TACP dibangun deterministik dari evidence (support/objection/assumption/risk/unknown) tanpa memanggil AI. Sanggahan ditampilkan, bukan penolakan otomatis; keputusan tetap `pending_human` sampai Awang menyetujui. Tanpa API/server/database berbayar: store lokal/IndexedDB + ekspor/impor JSON.
+
+## Frontend Persistence & Integration Hardening (P3.1+P3.2, 13 Desember 2026)
+- `frontend/storage.js` — storage adapter: IndexedDB utama (DB `vamos-agent`, schema versioning), cadangan localStorage, memory untuk test. Migrasi aman dari localStorage v1: data lama tidak dihapus sebelum verifikasi baca-balik dan salinannya dipertahankan sebagai backup. Impor JSON divalidasi penuh sebelum menimpa; corrupt/invalid/duplicate ditolak tanpa merusak data.
+- `frontend/core.js` — **port browser** logika P1/P2 (policy, state machine, ManualRelayAdapter, DiscussionOrchestrator, evidence/decision builder+validator) dari modul TS server, bukan impor langsung. Store orkestrasi menulis ke koleksi state frontend (runs/tasks/responses/events) sehingga ikut tersimpan IndexedDB dan ekspor JSON.
+- `frontend/app.js` terhubung: instruksi → run + tugas pending_relay/dispatched; balasan manual tervalidasi → pesan; evidence → keputusan pending_human.
+- Test: 14 unit P1/P2 dipertahankan + 9 integration test alur penuh dan kasus negatif (corrupt JSON, invalid import, duplicate record, migrasi) = 23 lulus lokal.
+- Target hosting **Cloudflare Pages Free** dengan repo tetap private (`docs/HOSTING-CLOUDFLARE-PAGES.md`); website hasil deploy tidak otomatis private; **belum ter-deploy**. Workflow GitHub Pages hanya alternatif, bukan blocker.
+- Belum berfungsi: migrasi data runtime Muse (Space) ke frontend, relay otomatis/API, sinkronisasi antar-perangkat, tunnel VPN/proxy terverifikasi.
