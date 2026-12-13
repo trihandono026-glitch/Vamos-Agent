@@ -23,9 +23,10 @@ Keputusan strategis wajib cross-check: analisis ChatGPT dan Gemini independen, l
 - `server/orchestration/` — DiscussionOrchestrator, policy, state machine, store (P1)
 - `server/providers/relay/` — ManualRelayAdapter (relay via browser oleh Muse)
 - `server/accounts/` — P4.1 Account Registry + Persistent Slot Manager: 4 slot A/B/C/D terisolasi, connected hanya dengan bukti, tanpa kredensial
+- `server/dispatch/` + `shared/types/dispatch.ts` — P5 GM Task Dispatch & Relay Workflow: assignment GM per akun (tujuan/instruksi/output/kriteria), antrean accountId+taskId+runId, relay inbox tervalidasi (akun salah/duplikat/terlambat/dibatalkan ditangani, satu akun gagal tidak menghentikan lain), laporan gabungan mempertahankan perbedaan pendapat
 - `server/decisions/` — Decision Engine TACP P2: builder deterministik dari evidence, validator, store + ekspor/impor JSON
 - `shared/types/evidence.ts`, `shared/types/decision.ts` — Evidence dan status persetujuan manusia
-- `tests/` — 14 unit test P1/P2 + 10 integration test frontend (alur diskusi→relay→keputusan, migrasi, corrupt/invalid/duplicate, model 4 akun A/B/C/D + broadcast GM)
+- `tests/` — unit test P1/P2/P4.1/P5 + 10 integration test frontend (alur diskusi→relay→keputusan, migrasi, corrupt/invalid/duplicate, model 4 akun A/B/C/D + broadcast GM)
 - `android/` — disiapkan untuk APK tahap berikutnya
 - `.env.example` — contoh nama variabel konfigurasi, tanpa token asli
 

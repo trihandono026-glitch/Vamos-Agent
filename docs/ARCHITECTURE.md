@@ -62,3 +62,11 @@ Fase: P4 fondasi multi-akun (Account Registry + Persistent Slot Manager), P5 kol
 
 ## Rencana jual produk (keputusan Awang, 13 Desember 2026)
 Kalau Vamos Agent terbukti okey, rencananya dijual. Aturan jujur: validasi pasar menyusul sebelum rilis; yang dijanjikan ke pembeli hanya fitur yang terbukti berfungsi (bukan tunnel VPN/sesi live yang belum ada); harga dan kanal penjualan diputuskan setelah validasi, premium sekali bayar tanpa bahasa gratisan. Belum ada penjualan, belum ada klaim pendapatan.
+
+## P5 GM Task Dispatch & Relay Workflow (13 Desember 2026)
+- `shared/types/dispatch.ts` — kontrak assignment GM, antrean dispatch, relay inbox, laporan gabungan. Lifecycle memakai TaskStatus kanonis P1 (queued = `pending_relay`, validated = `received` lolos inbox), transisi dijaga state machine P1; tidak ada state machine duplikat.
+- `server/dispatch/gm-dispatch.ts` — GM membuat assignment per akun A/B/C/D (tujuan, instruksi, output diharapkan, kriteria selesai; idempotent via clientRequestId), antrean terikat accountId+taskId+runId, dispatch per tugas independen (satu akun gagal, akun lain tetap jalan), cancel + sweep timeout.
+- Relay inbox memvalidasi respons: akun salah ditolak tanpa mengubah tugas, duplikat isi sama idempotent, konflik mempertahankan respons pertama, respons sebelum dispatch ditolak, terlambat (timeout)/dibatalkan/gagal dicatat untuk audit dan tidak divalidasi. Respons lolos = bukti `connected` di registry P4.1 + tugas registry done.
+- Laporan gabungan GM mempertahankan perbedaan pendapat: posisi tiap akun apa adanya, sanggahan eksplisit dikumpulkan, posisi berbeda ditandai; kegagalan/pending tampil, tidak diratakan.
+- `tests/unit/dispatch.test.ts` — 7 acceptance test P5.
+- Jujur: relay masih manual lewat GM/browser, bukan API/real-time; modul server belum terhubung UI Space/frontend statis.

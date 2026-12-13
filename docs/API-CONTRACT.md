@@ -13,3 +13,6 @@ Kontrak data bersama didefinisikan di `shared/types/participant.ts`:
 ## Status implementasi
 
 Belum ada API publik/backend di repo ini. UI web saat ini berjalan di runtime Muse (Space `muse-ai-war-room`); data pesan/keputusan/project/pengaturan tersimpan di runtime Muse. Relay ChatGPT/Gemini dilakukan Muse via browser, bukan API.
+
+## P5 GM dispatch (13 Desember 2026)
+Assignment GM (`shared/types/dispatch.ts`): objective, instruction, expectedOutput, completionCriteria per akun A/B/C/D, idempotent via clientRequestId. Antrean dispatch selalu membawa accountId+taskId+runId. Relay inbox mengembalikan outcome eksplisit (validated/duplicate/duplicate_conflict/rejected_wrong_account/rejected_not_dispatched/late_timeout/rejected_cancelled/rejected_failed); kegagalan satu akun tidak menghentikan akun lain dan tidak diganti jawaban karangan.
