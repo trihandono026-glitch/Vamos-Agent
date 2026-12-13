@@ -178,9 +178,14 @@ private val QUOTA_SYNC_JS = """
   var host = location.hostname || '';
   if (host !== 'muse.ai' && host.slice(-8) !== '.muse.ai') return;
   var now = Date.now();
-  if (window.__vamosQuotaBusy) return;
-  if (window.__vamosQuotaLastOk && now - window.__vamosQuotaLastOk < 20000) return;
+  // Watchdog: a hung fetch must never latch busy forever (that was a
+  // root cause: one stuck discovery blocked every later read, even the
+  // settings-dialog scrape). A run older than 55s is abandoned.
+  if (window.__vamosQuotaBusy && window.__vamosQuotaBusySince &&
+      now - window.__vamosQuotaBusySince < 55000) return;
+  if (window.__vamosQuotaLastOk && now - window.__vamosQuotaLastOk < 15000) return;
   window.__vamosQuotaBusy = true;
+  window.__vamosQuotaBusySince = now;
 
   function fail(reason) {
     window.__vamosQuotaBusy = false;
@@ -277,8 +282,12 @@ private val QUOTA_SYNC_JS = """
     return null;
   }
 
-  function quotaFromRscText(text) {
-    if (!text || text.indexOf('percentUsed') === -1) return null;
+  function quotaFromRscText(rawText) {
+    if (!rawText) return null;
+    // Flight payloads in page HTML escape quotes (\"percentUsed\");
+    // unescape before looking, or embedded quota is invisible.
+    var text = rawText.replace(/\\u0022/g, '"').replace(/\\"/g, '"');
+    if (text.indexOf('percentUsed') === -1) return null;
     var lines = text.split(/\r?\n/);
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i].trim();
@@ -310,16 +319,17 @@ private val QUOTA_SYNC_JS = """
       var text = (document.body && document.body.innerText) || '';
       var plan = text.match(/(Paket gratis|Free plan|Paket [A-Za-z]+)\s*\n/);
       var weekly = text.match(/(\d{1,3})\s*%\s*(?:digunakan|used)/i);
-      var resetId = text.match(/diatur ulang pada\s+([^\n]+)/i);
+      var resetId = text.match(/diatur ulang pada\s+(\d{1,2}\s*[A-Za-z]{3,9})/i) ||
+        text.match(/diatur ulang pada\s+([^\n]+)/i);
       var resetEn = text.match(/resets?(?:\s+on)?\s+([A-Z][a-z]{2,8}\s+\d{1,2})/);
       var add = text.match(/Token tambahan[\s\S]{0,120}?(\d{1,3})\s*%\s*(?:digunakan|used)(?:\s*\(([^)]+)\))?/i) ||
         text.match(/Additional tokens[\s\S]{0,120}?(\d{1,3})\s*%\s*used(?:\s*\(([^)]+)\))?/i);
       if (weekly && (resetId || resetEn || plan)) {
         return { planName: plan ? plan[1] : '',
           weeklyUsedPercent: clampPct(parseInt(weekly[1], 10)),
-          weeklyResetText: resetId ? resetId[1].trim() : (resetEn ? resetEn[1] : ''),
+          weeklyResetText: resetId ? resetId[1].replace(/\s+/g, ' ').trim() : (resetEn ? resetEn[1] : ''),
           additionalUsedPercent: add ? clampPct(parseInt(add[1], 10)) : null,
-          additionalLeftText: add && add[2] ? add[2].trim() : '',
+          additionalLeftText: add && add[2] ? add[2].replace(/\s+/g, ' ').trim() : '',
           additionalTotalTokens: null, additionalBalanceTokens: null,
           additionalPermanent: /Tidak pernah kedaluwarsa|Never expires/i.test(text) };
       }
@@ -331,18 +341,30 @@ private val QUOTA_SYNC_JS = """
   // to the name first. The compiled reference can sit far from the name,
   // and the settings chunk holds several actions, so try them in order.
   function candidateIds(txt) {
-    var at = txt.indexOf('fetchSubscriptionAction');
-    if (at === -1) return [];
+    if (!txt) return [];
+    // The compiled chunk may not contain the literal action name; the
+    // settings/subscription chunk still carries marker strings. Score
+    // ids by distance to the nearest marker, best marker first.
+    // No endpoint guessing: only chunks naming the exact action or
+    // its payload fields yield candidates. Visible-page text scrape
+    // (settings dialog) is the primary, proven source.
+    var markers = ['fetchSubscriptionAction', 'percentUsed', 'topupBalance'];
+    var anchor = -1;
+    for (var i = 0; i < markers.length; i++) {
+      var at = txt.indexOf(markers[i]);
+      if (at !== -1) { anchor = at; break; }
+    }
+    if (anchor === -1) return [];
     var re = /["']([0-9a-f]{40,42})["']/g;
     var found = [];
     var m;
     while ((m = re.exec(txt)) !== null) {
-      found.push({ id: m[1], dist: Math.abs(m.index - at) });
+      found.push({ id: m[1], dist: Math.abs(m.index - anchor) });
     }
     found.sort(function (a, b) { return a.dist - b.dist; });
     var ids = [];
     found.forEach(function (f) {
-      if (ids.indexOf(f.id) === -1 && ids.length < 8) ids.push(f.id);
+      if (ids.indexOf(f.id) === -1 && ids.length < 12) ids.push(f.id);
     });
     return ids;
   }
@@ -355,14 +377,15 @@ private val QUOTA_SYNC_JS = """
     return urls;
   }
 
-  function fetchText(url, ms) {
+  function fetchText(url, ms, withCreds) {
     var ctrl = null;
     var timer = null;
     try {
       ctrl = new AbortController();
       timer = setTimeout(function () { ctrl.abort(); }, ms);
     } catch (e) {}
-    return fetch(url, { cache: 'force-cache', credentials: 'omit',
+    return fetch(url, { cache: withCreds ? 'default' : 'force-cache',
+        credentials: withCreds ? 'include' : 'omit',
         signal: ctrl ? ctrl.signal : undefined })
       .then(function (res) { return res.ok ? res.text() : ''; })
       .catch(function () { return ''; })
@@ -414,7 +437,10 @@ private val QUOTA_SYNC_JS = """
         }
       });
     } catch (e) {}
-    return fetch(location.pathname || '/', { credentials: 'include' })
+    return fetchText(location.pathname || '/', 10000, true)
+      .then(function (t) { return t; })
+      .then(function (html) { return html; })
+      .then(function (html) { return { text: function () { return Promise.resolve(html); }, ok: !!html }; })
       .then(function (res) { return res.ok ? res.text() : ''; })
       .catch(function () { return ''; })
       .then(function (html) {
@@ -434,8 +460,12 @@ private val QUOTA_SYNC_JS = """
     paths.forEach(function (path) {
       chain = chain.then(function (prev) {
         if (prev && prev.quota) return prev;
+        var ctrl = null; var timer = null;
+        try { ctrl = new AbortController();
+          timer = setTimeout(function () { ctrl.abort(); }, 12000); } catch (e) {}
         return fetch(path, {
           method: 'POST',
+          signal: ctrl ? ctrl.signal : undefined,
           credentials: 'include',
           headers: {
             'Accept': 'text/x-component',
@@ -444,6 +474,7 @@ private val QUOTA_SYNC_JS = """
           },
           body: JSON.stringify([{ includeAgreement: false }])
         }).then(function (res) {
+          if (timer) clearTimeout(timer);
           if (res.status === 400 || res.status === 404 || res.status === 409) {
             return { stale: true };
           }
@@ -452,12 +483,33 @@ private val QUOTA_SYNC_JS = """
             var q = quotaFromRscText(t);
             return q ? { quota: q } : { error: 'parse' };
           });
-        }).catch(function () { return { error: 'network' }; });
+        }).catch(function () { if (timer) clearTimeout(timer);
+          return { error: 'network' }; });
       });
     });
     return chain;
   }
 
+  if (!window.__vamosQuotaObserver && typeof MutationObserver !== 'undefined') {
+    window.__vamosQuotaObserver = true;
+    var pending = null;
+    var obs = new MutationObserver(function () {
+      if (pending) return;
+      pending = setTimeout(function () {
+        pending = null;
+        var q = scrapePage();
+        if (q) {
+          var key = JSON.stringify(q);
+          if (window.__vamosQuotaLastKey !== key) {
+            window.__vamosQuotaLastKey = key;
+            done(q, null);
+          }
+        }
+      }, 700);
+    });
+    try { obs.observe(document.documentElement,
+      { childList: true, subtree: true, characterData: true }); } catch (e) {}
+  }
   var scraped = scrapePage();
   if (scraped) { done(scraped, null); return; }
 

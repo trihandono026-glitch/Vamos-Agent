@@ -225,7 +225,12 @@ private fun VamosApp() {
                 vpnState = st; vpnExitIp = ip; vpnDetail = det
             }
         }
-        if (vpnOn && VamosVpn.state == VamosVpn.State.OFF) {
+        // Prewarm from app open when any account is ticked: bootstrap
+        // runs while the owner is still looking at the account list,
+        // so opening a ticked account finds the tunnel already up.
+        if ((vpnOn || vpnAccounts.isNotEmpty()) &&
+            VamosVpn.state == VamosVpn.State.OFF) {
+            vpnOn = true; ui.vpnOn = true
             VamosVpn.start(context, vpnServer)
         }
         if (autoUpdate) checkForUpdate(context) { updateNote = it }

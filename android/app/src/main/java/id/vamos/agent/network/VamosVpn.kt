@@ -56,9 +56,9 @@ object VamosVpn {
     // try, snowflake the last resort. Deadlines are short because a
     // route that makes no progress in 25-40s is blocked, not slow.
     private enum class Route(val label: String, val deadlineMs: Long) {
-        OBFS4("bridge obfs4", 40_000),
-        DIRECT("jalur langsung", 25_000),
-        SNOWFLAKE("bridge snowflake", 70_000),
+        OBFS4("bridge obfs4", 30_000),
+        DIRECT("jalur langsung", 18_000),
+        SNOWFLAKE("bridge snowflake", 50_000),
     }
 
     @Volatile var state: State = State.OFF
@@ -70,6 +70,10 @@ object VamosVpn {
     /** Human detail for the UI: progress while connecting, reason on fail. */
     @Volatile var detail: String = ""
         private set
+    /** Stage timings of the last connect (ms), for honest measurement. */
+    @Volatile var lastBootstrapMs: Long = -1
+        private set
+    @Volatile private var connectStartedAt: Long = 0
 
     private val generation = AtomicInteger(0)
     private var listener: ((State, String?, String) -> Unit)? = null
@@ -117,7 +121,11 @@ object VamosVpn {
 
     @Synchronized
     fun start(context: Context, countryLabel: String) {
+        // Prewarm then tap must not restart bootstrap from zero.
+        if ((state == State.CONNECTING || state == State.CONNECTED) &&
+            country == countryLabel) return
         country = countryLabel
+        connectStartedAt = System.currentTimeMillis()
         state = State.CONNECTING
         exitIp = null
         detail = "menghubungkan…"
@@ -174,18 +182,25 @@ object VamosVpn {
             }.getOrDefault(-1)
             if (generation.get() != gen) return
             if (progress >= 100) {
-                // Bootstrap done; exit IP probe decides CONNECTED.
-                val ip = probeExitIp(gen, 60_000)
-                if (generation.get() != gen) return
-                if (ip != null) {
-                    exitIp = ip
-                    state = State.CONNECTED
-                    detail = "terhubung · ${route.label}"
-                    emit()
-                    watchdog(gen)
-                    return
-                }
-                lastProgress = 100
+                // Bootstrap done = tunnel up. Report CONNECTED now;
+                // exit-IP probe runs in background and fills exitIp
+                // when it lands. Waiting up to 60s for an echo host
+                // made a live tunnel look "lama konek".
+                state = State.CONNECTED
+                lastBootstrapMs =
+                    System.currentTimeMillis() - connectStartedAt
+                detail = "terhubung · ${route.label} · " +
+                    "${lastBootstrapMs / 1000},${(lastBootstrapMs % 1000) / 100} dtk"
+                emit()
+                Thread({
+                    val ip = probeExitIp(gen, 90_000)
+                    if (ip != null && generation.get() == gen &&
+                        state == State.CONNECTED) {
+                        exitIp = ip; emit()
+                    }
+                }, "vamos-vpn-probe").apply { isDaemon = true }.start()
+                watchdog(gen)
+                return
             } else if (progress > lastProgress) {
                 lastProgress = progress
             }
@@ -212,7 +227,7 @@ object VamosVpn {
     ): Int {
         stopTor(app)
         stopTransports()
-        Thread.sleep(800)
+        Thread.sleep(300)
         if (generation.get() != gen) return -1
         val ptPort = when (route) {
             Route.DIRECT -> null
@@ -227,12 +242,14 @@ object VamosVpn {
         var deadline = System.currentTimeMillis() + route.deadlineMs
         var best = 0
         var extended = false
+        var lastProgressAt = System.currentTimeMillis()
         while (generation.get() == gen &&
             System.currentTimeMillis() < deadline
         ) {
             val pct = bootstrapPercent()
             if (pct != null && pct > best) {
                 best = pct
+                lastProgressAt = System.currentTimeMillis()
                 detail = "menghubungkan… $best% · ${route.label}"
                 emit()
                 if (best >= 100) return 100
@@ -249,7 +266,14 @@ object VamosVpn {
                 val ip = runCatching { fetchExitIp() }.getOrNull()
                 if (ip != null) return 100
             }
-            Thread.sleep(700)
+            // Stall abort: no progress for 12s means blocked, not
+            // slow — move to the next route instead of burning the
+            // full deadline (worst case was >2 minutes of waiting).
+            if (best < 85 &&
+                System.currentTimeMillis() - lastProgressAt > 12_000 &&
+                System.currentTimeMillis() - (deadline - route.deadlineMs) > 12_000
+            ) return best
+            Thread.sleep(500)
         }
         return best
     }
@@ -340,7 +364,9 @@ object VamosVpn {
         // More entry guards = more chances one is reachable when an ISP
         // blocks some relay IPs; IPv6 guard attempts stall on NAT64.
                 sb.append("ClientUseIPv6 0\n")
-        sb.append("CircuitBuildTimeout 30\n")
+        sb.append("CircuitBuildTimeout 15\n")
+        sb.append("LearnCircuitBuildTimeout 0\n")
+        sb.append("ReducedConnectionPadding 1\n")
         // Keep circuits warm and reused: rebuilding a circuit per
         // request is most of Tor's felt slowness in a WebView.
         sb.append("MaxCircuitDirtiness 1800\n")
@@ -366,12 +392,10 @@ object VamosVpn {
             sb.append("ExitNodes {$exitCode}\n")
             sb.append("StrictNodes 1\n")
         } else {
-            // Server Tercepat: prefer the exits nearest Indonesia
-            // (Singapore, then Japan) instead of a random far exit.
-            // StrictNodes 0 = preference, so it never stalls waiting
-            // for a scarce SG exit.
-            sb.append("ExitNodes {sg},{jp},{au}\n")
-            sb.append("StrictNodes 0\n")
+            // Server Tercepat: no exit restriction at all. Preferring
+            // SG/JP/AU exits slowed circuit building (few exits);
+            // the fastest circuit is the first one Tor can build.
+            Unit
         }
         torrc.writeText(sb.toString())
     }
