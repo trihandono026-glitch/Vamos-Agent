@@ -62,15 +62,24 @@ object VamosVpn {
     fun start(context: Context, countryLabel: String) {
         country = countryLabel
         val code = COUNTRIES.firstOrNull { it.first == countryLabel }?.second
-        writeTorrc(context, code)
         state = State.CONNECTING
         exitIp = null
         emit()
         val app = context.applicationContext
         appContext = app
-        app.startService(Intent(app, TorService::class.java)
-            .setAction(TorService.ACTION_START))
-        VpnForegroundService.start(app)
+        // Tapping power must never force-close the app: any tunnel start
+        // failure (native lib, service, torrc) becomes FAILED instead.
+        val ok = runCatching {
+            writeTorrc(context, code)
+            app.startService(Intent(app, TorService::class.java)
+                .setAction(TorService.ACTION_START))
+            VpnForegroundService.start(app)
+        }.isSuccess
+        if (!ok) {
+            state = State.FAILED
+            emit()
+            return
+        }
         probeLoop(generation.incrementAndGet())
     }
 
@@ -85,7 +94,7 @@ object VamosVpn {
             app.startService(Intent(app, TorService::class.java)
                 .setAction(TorService.ACTION_STOP))
         }
-        VpnForegroundService.stop(app)
+        runCatching { VpnForegroundService.stop(app) }
     }
 
     /** Restart with a new exit country (only while switched on). */
@@ -96,7 +105,7 @@ object VamosVpn {
         // Give Tor a moment to release its ports before restarting.
         Thread {
             Thread.sleep(1200)
-            start(context, countryLabel)
+            runCatching { start(context, countryLabel) }
         }.apply { isDaemon = true }.start()
     }
 

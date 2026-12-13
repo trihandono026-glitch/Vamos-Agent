@@ -92,8 +92,6 @@ import id.vamos.agent.network.ProxyType
 import id.vamos.agent.network.VamosVpn
 import id.vamos.agent.network.freshAccountNetworkSettings
 import id.vamos.agent.network.toRoute
-import org.json.JSONArray
-import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -104,7 +102,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import android.util.Base64
 
-/* Vamos — terang, ringkas, padat. 5 tab: Akun, Tim, Monitor, VPN, Atur. */
+/* Vamos — terang, ringkas, padat. 4 tab: Akun, Monitor, VPN, Atur. */
 
 private val Bg = Color(0xFFE9EEF6)
 private val Card = Color.White
@@ -129,18 +127,15 @@ private fun themeFor(a: MuseAccount) = VamosThemes[Math.floorMod(a.colorTheme, V
 private val AvatarSymbols = listOf("", "★", "✦", "◆", "▲", "●", "V", "⚡")
 
 private enum class Tab(val label: String, val icon: TabIconKind) {
-    AKUN("Akun", TabIconKind.GRID), TIM("Tim", TabIconKind.CHAT),
+    AKUN("Akun", TabIconKind.GRID),
     MONITOR("Monitor", TabIconKind.PULSE), VPN("VPN", TabIconKind.SHIELD),
     ATUR("Atur", TabIconKind.GEAR),
 }
 private enum class AccountFilter(val label: String) { SEMUA("Semua"), AKTIF("Aktif"), BARU("Baru") }
 
-/** Preferensi UI lokal: nama pemilik, tampilan, pesan Tim, pilihan VPN. */
+/** Preferensi UI lokal: tampilan dan pilihan VPN. */
 private class UiPrefs(context: Context) {
     private val p = context.getSharedPreferences("vamos_ui", Context.MODE_PRIVATE)
-    var ownerName: String
-        get() = p.getString("owner_name", "") ?: ""
-        set(v) = p.edit().putString("owner_name", v).apply()
     var grid: Boolean
         get() = p.getBoolean("grid", true)
         set(v) = p.edit().putBoolean("grid", v).apply()
@@ -169,32 +164,8 @@ private class UiPrefs(context: Context) {
         get() = p.getString("pin_hash", "") ?: ""
         set(v) = p.edit().putString("pin_hash", v).apply()
 
-    fun loadMessages(): List<TeamMsg> = runCatching {
-        val arr = JSONArray(p.getString("team_msgs", "[]"))
-        List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
-            TeamMsg(o.optString("t"), o.optString("to", "Semua"),
-                o.optBoolean("task"), o.optLong("at"))
-        }
-    }.getOrDefault(emptyList())
-
-    fun saveMessages(msgs: List<TeamMsg>) {
-        val arr = JSONArray()
-        msgs.takeLast(300).forEach {
-            arr.put(JSONObject().put("t", it.text).put("to", it.target)
-                .put("task", it.isTask).put("at", it.atMillis)
-                .put("st", it.status))
-        }
-        p.edit().putString("team_msgs", arr.toString()).apply()
-    }
 }
 
-private data class TeamMsg(
-    val text: String, val target: String, val isTask: Boolean, val atMillis: Long,
-    val status: String = "terkirim",
-)
-
-private val CommandStatuses = listOf("terkirim", "diteruskan", "dikerjakan", "selesai")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -227,15 +198,20 @@ private fun VamosApp() {
     var resetting by remember { mutableStateOf<MuseAccount?>(null) }
     var confirmEmergency by remember { mutableStateOf(appSettings.confirmEmergency) }
     var openAfterAdd by remember { mutableStateOf(appSettings.openAfterAdd) }
-    var ownerName by remember { mutableStateOf(ui.ownerName) }
     var grid by remember { mutableStateOf(ui.grid) }
-    var messages by remember { mutableStateOf(ui.loadMessages()) }
     var vpnOn by remember { mutableStateOf(ui.vpnOn) }
     var vpnServer by remember { mutableStateOf(ui.vpnServer) }
     var vpnAccounts by remember { mutableStateOf(ui.vpnAccounts) }
     var vpnState by remember { mutableStateOf(VamosVpn.state) }
     var vpnExitIp by remember { mutableStateOf(VamosVpn.exitIp) }
     var autoUpdate by remember { mutableStateOf(ui.autoUpdate) }
+    // Quota is written by the browser process; tick so cards/Monitor pick
+    // it up on their own after login, no manual close/reopen.
+    var quotaTick by remember { mutableStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) { kotlinx.coroutines.delay(5_000); quotaTick++ }
+    }
+    @Suppress("UNUSED_EXPRESSION") quotaTick
     var updateNote by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -367,29 +343,6 @@ private fun VamosApp() {
                     settingsFor = { settingsFor(it, indexOf(it)) },
                     onOpen = { openAccount(it) }, onPopup = { popup = it },
                     onAdd = { showAdd = true })
-                Tab.TIM -> TeamScreen(ownerName,
-                    onOwnerName = { ownerName = it; ui.ownerName = it },
-                    accounts, messages,
-                    onSend = { msg ->
-                        val stored = if (msg.isTask)
-                            msg.copy(status = "diteruskan") else msg
-                        messages = (messages + stored).takeLast(300)
-                        ui.saveMessages(messages)
-                        if (msg.isTask) persist(accounts.map {
-                            if (msg.target == "Semua" || it.displayName == msg.target)
-                                it.copy(taskLabel = msg.text) else it
-                        })
-                    },
-                    onAdvanceStatus = { index ->
-                        messages = messages.mapIndexed { i, m ->
-                            if (i == index) {
-                                val next = CommandStatuses.getOrNull(
-                                    CommandStatuses.indexOf(m.status) + 1) ?: m.status
-                                m.copy(status = next)
-                            } else m
-                        }
-                        ui.saveMessages(messages)
-                    })
                 Tab.MONITOR -> MonitorScreen(accounts, activityStore,
                     settingsFor = { settingsFor(it, indexOf(it)) },
                     onOpen = { openAccount(it) },
@@ -651,128 +604,6 @@ private fun AccountCard(
             Text(account.taskLabel, color = Muted, fontSize = 11.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         QuotaLine(account.id)
-    }
-}
-
-// ------------------------------------------------------------------- Tim
-
-@Composable
-private fun TeamScreen(
-    ownerName: String, onOwnerName: (String) -> Unit,
-    accounts: List<MuseAccount>,
-    messages: List<TeamMsg>, onSend: (TeamMsg) -> Unit,
-    onAdvanceStatus: (Int) -> Unit,
-) {
-    var draft by remember { mutableStateOf("") }
-    var target by remember { mutableStateOf("Semua") }
-    var asTask by remember { mutableStateOf(false) }
-    val listState = rememberLazyListState()
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
-    }
-    val me = ownerName.ifBlank { "Kamu" }
-    var editingName by remember { mutableStateOf(false) }
-    var nameDraft by remember(ownerName) { mutableStateOf(ownerName) }
-    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
-        Spacer(Modifier.height(10.dp))
-        Header("Tim")
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.clickable { editingName = true }) { MemberDot(me, Amber) }
-            accounts.forEach { a ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    AvatarBadge(a, 26, 11); Spacer(Modifier.width(4.dp))
-                    Text(a.displayName, color = Ink, fontSize = 12.sp)
-                }
-            }
-        }
-        if (editingName) {
-            Row(verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(nameDraft, { nameDraft = it },
-                    placeholder = { Text("Nama kamu") }, singleLine = true,
-                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp))
-                Button(onClick = {
-                    onOwnerName(nameDraft.trim()); editingName = false
-                }, shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Amber, contentColor = Ink)) {
-                    Text("Simpan", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-        LazyColumn(state = listState, modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (messages.isEmpty()) item {
-                Text("Tulis pesan untuk tim di bawah.", color = Muted, fontSize = 13.sp)
-            }
-            items(messages.withIndex().toList(), key = { it.index }) { (index, msg) ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Column(Modifier.fillMaxWidth(0.82f)
-                        .clip(RoundedCornerShape(14.dp, 14.dp, 4.dp, 14.dp))
-                        .background(AmberSoft).padding(horizontal = 11.dp, vertical = 8.dp)) {
-                        Text("$me → ${msg.target}" + if (msg.isTask) " · tugas" else "",
-                            color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        Text(msg.text, color = Ink, fontSize = 14.sp)
-                        Row(Modifier.align(Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            if (msg.isTask) {
-                                Text(msg.status, color = if (msg.status == "selesai")
-                                    OkGreen else Muted, fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                                        .background(Card)
-                                        .clickable { onAdvanceStatus(index) }
-                                        .padding(horizontal = 7.dp, vertical = 2.dp))
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Text(formatTime(msg.atMillis), color = Muted, fontSize = 10.sp)
-                        }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Chip("Semua", target == "Semua") { target = "Semua" }
-            accounts.forEach { a ->
-                Chip(a.displayName, target == a.displayName) { target = a.displayName }
-            }
-            Chip("Jadi tugas", asTask) { asTask = !asTask }
-        }
-        Spacer(Modifier.height(8.dp))
-        Row(verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(draft, { draft = it }, placeholder = { Text("Pesan…") },
-                modifier = Modifier.weight(1f), maxLines = 3,
-                shape = RoundedCornerShape(20.dp))
-            Box(Modifier.size(44.dp).clip(CircleShape)
-                .background(if (draft.isBlank()) Edge else Amber)
-                .clickable(enabled = draft.isNotBlank()) {
-                    onSend(TeamMsg(draft.trim(), target, asTask, System.currentTimeMillis()))
-                    draft = ""; asTask = false
-                }, contentAlignment = Alignment.Center) {
-                Text("↑", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Black)
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-    }
-}
-
-@Composable
-private fun MemberDot(name: String, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(26.dp).clip(CircleShape).background(color),
-            contentAlignment = Alignment.Center) {
-            Text(name.take(1).uppercase(), color = Color.White, fontSize = 11.sp,
-                fontWeight = FontWeight.Black)
-        }
-        Spacer(Modifier.width(4.dp))
-        Text(name, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
     }
 }
 

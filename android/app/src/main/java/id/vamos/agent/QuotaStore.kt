@@ -2,6 +2,7 @@ package id.vamos.agent
 
 import android.content.Context
 import org.json.JSONObject
+import java.io.File
 
 /**
  * One account's Muse token quota, read from that account's own logged-in
@@ -120,6 +121,10 @@ class QuotaStore(context: Context) {
         PREFS,
         Context.MODE_PRIVATE or Context.MODE_MULTI_PROCESS,
     )
+    private val dir = File(context.filesDir, "quota")
+
+    private fun fileFor(accountId: String): File =
+        File(dir, accountId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json")
 
     fun save(accountId: String, quota: AccountQuota) {
         if (accountId.isBlank()) return
@@ -133,20 +138,37 @@ class QuotaStore(context: Context) {
         quota.additionalUsedPercent?.let { obj.put("additionalUsedPercent", it) }
         quota.additionalTotalTokens?.let { obj.put("additionalTotalTokens", it) }
         quota.additionalBalanceTokens?.let { obj.put("additionalBalanceTokens", it) }
-        prefs.edit().putString(KEY_PREFIX + accountId, obj.toString()).apply()
+        val raw = obj.toString()
+        // File first: written by the browser process, read by the main
+        // process. A plain file is always re-read fresh, unlike
+        // SharedPreferences whose multi-process mode is unreliable on
+        // modern Android (quota saved but Monitor kept showing blank).
+        runCatching {
+            dir.mkdirs()
+            val tmp = File(dir, fileFor(accountId).name + ".tmp")
+            tmp.writeText(raw)
+            if (!tmp.renameTo(fileFor(accountId))) {
+                fileFor(accountId).writeText(raw)
+                tmp.delete()
+            }
+        }
+        prefs.edit().putString(KEY_PREFIX + accountId, raw).apply()
     }
 
     fun load(accountId: String): AccountQuota? {
         if (accountId.isBlank()) return null
-        val raw = prefs.getString(KEY_PREFIX + accountId, null) ?: return null
-        val quota = runCatching {
+        val raw = runCatching {
+            fileFor(accountId).takeIf { it.isFile }?.readText()
+        }.getOrNull() ?: prefs.getString(KEY_PREFIX + accountId, null)
+            ?: return null
+        return runCatching {
             val obj = JSONObject(raw)
             parseAccountQuotaJson(raw, obj.optLong("syncedAtMillis", 0L))
         }.getOrNull()
-        return quota
     }
 
     fun remove(accountId: String) {
+        runCatching { fileFor(accountId).delete() }
         prefs.edit().remove(KEY_PREFIX + accountId).apply()
     }
 

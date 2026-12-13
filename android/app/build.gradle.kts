@@ -12,8 +12,8 @@ android {
         applicationId = "id.vamos.agent"
         minSdk = 26
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = 6
+        versionName = "0.4.1"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
@@ -52,9 +52,10 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     // Embedded Tor (Guardian Project, BSD-3): Vamos VPN tunnel.
-    implementation("info.guardianproject:tor-android:0.4.8.22") {
-        exclude(group = "androidx.localbroadcastmanager")
-    }
+    // TorService broadcasts status via LocalBroadcastManager; excluding it
+    // crashed the app with NoClassDefFoundError the moment VPN was tapped.
+    implementation("info.guardianproject:tor-android:0.4.8.22")
+    implementation("androidx.localbroadcastmanager:localbroadcastmanager:1.1.0")
     implementation("info.guardianproject:jtorctl:0.4.5.7")
 
     testImplementation("junit:junit:4.13.2")
