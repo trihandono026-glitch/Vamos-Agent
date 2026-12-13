@@ -877,6 +877,57 @@ private fun SettingsScreen(
                 }
             }
         }
+        item {
+            // Kritik & Saran: ringkas, kirim langsung dari aplikasi.
+            var feedback by remember { mutableStateOf("") }
+            var sent by remember { mutableStateOf(false) }
+            PanelBox {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Kritik & Saran", color = Ink, fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold)
+                    OutlinedTextField(feedback, { feedback = it; sent = false },
+                        placeholder = { Text("Tulis masukanmu…") },
+                        modifier = Modifier.fillMaxWidth().height(96.dp),
+                        shape = RoundedCornerShape(10.dp))
+                    Button(
+                        onClick = {
+                            val body = feedback.trim() +
+                                "\n\n— VamosGT versi $version"
+                            val intent = android.content.Intent(
+                                android.content.Intent.ACTION_SENDTO,
+                                android.net.Uri.parse("mailto:trihandono026@gmail.com"),
+                            ).putExtra(android.content.Intent.EXTRA_SUBJECT,
+                                "Kritik & Saran VamosGT")
+                                .putExtra(android.content.Intent.EXTRA_TEXT, body)
+                            val ok = runCatching {
+                                context.startActivity(intent)
+                            }.isSuccess
+                            if (!ok) runCatching {
+                                context.startActivity(android.content.Intent.createChooser(
+                                    android.content.Intent(android.content.Intent.ACTION_SEND)
+                                        .setType("text/plain")
+                                        .putExtra(android.content.Intent.EXTRA_SUBJECT,
+                                            "Kritik & Saran VamosGT")
+                                        .putExtra(android.content.Intent.EXTRA_TEXT, body),
+                                    "Kirim masukan"))
+                            }
+                            sent = true
+                            feedback = ""
+                        },
+                        enabled = feedback.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Amber, contentColor = Ink)) {
+                        Text("Kirim masukan", fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp)
+                    }
+                    if (sent) Text("Terima kasih, masukanmu terkirim.",
+                        color = Muted, fontSize = 12.sp)
+                }
+            }
+        }
+        item { Spacer(Modifier.height(8.dp)) }
     }
 }
 
