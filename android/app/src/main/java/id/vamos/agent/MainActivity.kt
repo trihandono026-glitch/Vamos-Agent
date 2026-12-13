@@ -204,6 +204,7 @@ private fun VamosApp() {
     var vpnAccounts by remember { mutableStateOf(ui.vpnAccounts) }
     var vpnState by remember { mutableStateOf(VamosVpn.state) }
     var vpnExitIp by remember { mutableStateOf(VamosVpn.exitIp) }
+    var vpnDetail by remember { mutableStateOf(VamosVpn.detail) }
     var autoUpdate by remember { mutableStateOf(ui.autoUpdate) }
     // Quota is written by the browser process; tick so cards/Monitor pick
     // it up on their own after login, no manual close/reopen.
@@ -215,9 +216,9 @@ private fun VamosApp() {
     var updateNote by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        VamosVpn.setListener { st, ip ->
+        VamosVpn.setListener { st, ip, det ->
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                vpnState = st; vpnExitIp = ip
+                vpnState = st; vpnExitIp = ip; vpnDetail = det
             }
         }
         if (vpnOn && VamosVpn.state == VamosVpn.State.OFF) {
@@ -349,7 +350,7 @@ private fun VamosApp() {
                     onCloseSession = { AccountBrowserActivity.closeSession(context, it) },
                     onReset = { resetting = it })
                 Tab.VPN -> VpnScreen(accounts, vpnOn, vpnServer, vpnAccounts,
-                    vpnState, vpnExitIp,
+                    vpnState, vpnExitIp, vpnDetail,
                     onPower = { on ->
                         vpnOn = on; ui.vpnOn = on
                         if (on) VamosVpn.start(context, vpnServer)
@@ -619,6 +620,7 @@ private val VpnCountries = listOf(
 private fun VpnScreen(
     accounts: List<MuseAccount>, on: Boolean, server: String,
     vpnAccounts: Set<String>, vpnState: VamosVpn.State, exitIp: String?,
+    vpnDetail: String,
     onPower: (Boolean) -> Unit,
     onServer: (String) -> Unit, onToggleAccount: (String, Boolean) -> Unit,
 ) {
@@ -638,6 +640,7 @@ private fun VpnScreen(
                     }
                     Text(when {
                         !on -> "mati"
+                        vpnDetail.isNotBlank() -> vpnDetail
                         vpnState == VamosVpn.State.CONNECTED -> "terhubung"
                         vpnState == VamosVpn.State.FAILED -> "gagal — ketuk untuk coba lagi"
                         else -> "menghubungkan…"
@@ -788,7 +791,8 @@ private fun MonitorScreen(
                         }
                     }
                     if (quota == null) {
-                        Text("Kuota belum terbaca — buka akun dan login dulu.",
+                        Text(QuotaStore(context).loadError(a.id)
+                            ?: "Kuota belum terbaca — buka akun dan login dulu.",
                             color = Muted, fontSize = 12.sp)
                     } else {
                         quota.weeklyRemainingPercent?.let { sisa ->

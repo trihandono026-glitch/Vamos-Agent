@@ -12,9 +12,11 @@ android {
         applicationId = "id.vamos.agent"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "0.4.1"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        versionCode = 7
+        versionName = "0.4.2"
+        // arm64 only: Tor + IPtProxy Go runtimes per ABI would double the
+        // APK past 60 MB; arm64 covers phones from ~2019 onward.
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     buildTypes {
@@ -57,6 +59,9 @@ dependencies {
     implementation("info.guardianproject:tor-android:0.4.8.22")
     implementation("androidx.localbroadcastmanager:localbroadcastmanager:1.1.0")
     implementation("info.guardianproject:jtorctl:0.4.5.7")
+    // Pluggable transports (obfs4/snowflake bridges) for networks that
+    // block direct Tor bootstrap, e.g. Indonesian mobile ISPs.
+    implementation("com.netzarchitekten:IPtProxy:4.2.2")
 
     testImplementation("junit:junit:4.13.2")
 }

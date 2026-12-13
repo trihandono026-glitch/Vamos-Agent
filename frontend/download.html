@@ -15,12 +15,12 @@ small{color:#68778d;word-break:break-all}
 </head>
 <body>
 <div class="card">
-<h1>VamosGT 0.4.1</h1>
-<p>Tekan tombol untuk download APK (26,9 MB). Setelah terdownload, buka file <b>VamosGT.apk</b>, izinkan install dari sumber ini bila diminta, lalu tekan Install.</p>
-<p><b>Baru di 0.4.1:</b> pencet VPN tidak force close lagi, kuota token terbaca otomatis setelah login dan tampil di kartu + Monitor, tab Tim dihapus (tab sekarang Akun, Monitor, VPN, Atur), menu Kritik & Saran di Atur.</p>
+<h1>VamosGT 0.4.2</h1>
+<p>Tekan tombol untuk download APK (38,1 MB). Setelah terdownload, buka file <b>VamosGT.apk</b>, izinkan install dari sumber ini bila diminta, lalu tekan Install.</p>
+<p><b>Baru di 0.4.2:</b> VPN tidak stuck lagi — kalau jalur langsung diblokir jaringan, otomatis pindah bridge obfs4 lalu snowflake, persen menghubungkan tampil, gagal pun ada sebabnya. Kuota token di Monitor diperbaiki dan sebabnya tampil kalau belum terbaca.</p>
 <button id="dl">Download APK</button>
 <p id="status"></p>
-<p><small>SHA-256: 7060ce22fe5fcc5485ffc4c5713eb106860071f839f672770988fecb98433e9c</small></p>
+<p><small>SHA-256: 30ff7f4ecbebff7e925fb39dc2b56d60337903fea59b37371993162b62566df0</small></p>
 </div>
 <script>
 document.getElementById('dl').addEventListener('click', async () => {
@@ -29,7 +29,7 @@ document.getElementById('dl').addEventListener('click', async () => {
   btn.disabled = true;
   status.textContent = 'Mengunduh dan merakit APK...';
   try {
-    const parts = ['aa', 'ab', 'ac', 'ad', 'ae', 'af', 'ag', 'ah'];
+    const parts = ['aa', 'ab', 'ac', 'ad', 'ae', 'af', 'ag', 'ah', 'ai', 'aj', 'ak', 'al'];
     let b64 = '';
     for (const p of parts) {
       const res = await fetch('vamos-agent-debug.apk.b64.part-' + p);

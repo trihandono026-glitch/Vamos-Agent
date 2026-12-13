@@ -155,9 +155,27 @@ private val QUOTA_SYNC_JS = """
   if (window.__vamosQuotaLastOk && now - window.__vamosQuotaLastOk < 20000) return;
   window.__vamosQuotaBusy = true;
 
+  function fail(reason) {
+    window.__vamosQuotaBusy = false;
+    try {
+      if (window.VamosQuotaBridge && window.VamosQuotaBridge.onQuotaError) {
+        window.VamosQuotaBridge.onQuotaError(reason);
+      }
+    } catch (e) {}
+  }
   function clampPct(n) {
     n = Math.round(n);
     return n < 0 ? 0 : (n > 100 ? 100 : n);
+  }
+  function done(quota, id) {
+    window.__vamosQuotaBusy = false;
+    window.__vamosQuotaLastOk = Date.now();
+    if (id) {
+      try { localStorage.setItem('vamosQuotaActionId', id); } catch (e) {}
+    }
+    if (window.VamosQuotaBridge && window.VamosQuotaBridge.onQuota) {
+      window.VamosQuotaBridge.onQuota(JSON.stringify(quota));
+    }
   }
 
   function quotaFromSubscription(sub) {
@@ -254,17 +272,52 @@ private val QUOTA_SYNC_JS = """
     return null;
   }
 
-  // The action id lives in the lazy settings-dialog chunk, which the main
-  // page does not load, and it rotates every deploy. Discover it from the
-  // page's chunks (both static/chunks and static/immutable/chunks), then
-  // from chunk filenames referenced inside those chunks (settings loader).
-  function idInChunk(txt) {
-    var m = txt.match(/["']([0-9a-f]{40,42})["'][^;\n]{0,160}fetchSubscriptionAction/) ||
-            txt.match(/fetchSubscriptionAction[^;\n]{0,160}["']([0-9a-f]{40,42})["']/);
-    return m ? m[1] : null;
+  // Cheap first pass: the subscription payload or the settings dialog
+  // may already be in the page. No network, no chunk scan.
+  function scrapePage() {
+    try {
+      var html = document.documentElement.innerHTML || '';
+      var q = quotaFromRscText(html);
+      if (q) return q;
+      var text = (document.body && document.body.innerText) || '';
+      if (/weekly/i.test(text) && /reset/i.test(text)) {
+        var m = text.match(/(\d{1,3})\s*%\s*used/i);
+        if (m) {
+          var left = text.match(/([\d.,]+\s*[MK]?)\s*tokens?\s*left/i);
+          var reset = text.match(/resets?(?:\s+on)?\s+([A-Z][a-z]{2,8}\s+\d{1,2})/);
+          return { planName: '', weeklyUsedPercent: clampPct(parseInt(m[1], 10)),
+            weeklyResetText: reset ? reset[1] : '',
+            additionalUsedPercent: null,
+            additionalLeftText: left ? left[1] + ' tokens left' : '',
+            additionalTotalTokens: null, additionalBalanceTokens: null,
+            additionalPermanent: false };
+        }
+      }
+    } catch (e) {}
+    return null;
   }
 
-  function chunkUrlsFromText(txt, base) {
+  // Candidate action ids from a chunk that mentions the action, nearest
+  // to the name first. The compiled reference can sit far from the name,
+  // and the settings chunk holds several actions, so try them in order.
+  function candidateIds(txt) {
+    var at = txt.indexOf('fetchSubscriptionAction');
+    if (at === -1) return [];
+    var re = /["']([0-9a-f]{40,42})["']/g;
+    var found = [];
+    var m;
+    while ((m = re.exec(txt)) !== null) {
+      found.push({ id: m[1], dist: Math.abs(m.index - at) });
+    }
+    found.sort(function (a, b) { return a.dist - b.dist; });
+    var ids = [];
+    found.forEach(function (f) {
+      if (ids.indexOf(f.id) === -1 && ids.length < 8) ids.push(f.id);
+    });
+    return ids;
+  }
+
+  function chunkUrlsFromText(txt) {
     var urls = [];
     var re = /_next\/static\/(?:immutable\/)?chunks\/[A-Za-z0-9._\-\/%]+\.js/g;
     var m;
@@ -272,34 +325,53 @@ private val QUOTA_SYNC_JS = """
     return urls;
   }
 
-  function scanChunks(urls, cap) {
+  function fetchText(url, ms) {
+    var ctrl = null;
+    var timer = null;
+    try {
+      ctrl = new AbortController();
+      timer = setTimeout(function () { ctrl.abort(); }, ms);
+    } catch (e) {}
+    return fetch(url, { cache: 'force-cache', credentials: 'omit',
+        signal: ctrl ? ctrl.signal : undefined })
+      .then(function (res) { return res.ok ? res.text() : ''; })
+      .catch(function () { return ''; })
+      .then(function (t) { if (timer) clearTimeout(timer); return t; });
+  }
+
+  function priority(u) {
+    return /settings|subscription|billing|plan|account|profile/i.test(u) ? 0 : 1;
+  }
+
+  function scanChunks(urls, cap, deadline) {
     var seen = {};
     var queue = [];
     urls.forEach(function (u) { if (u && !seen[u]) { seen[u] = 1; queue.push(u); } });
+    queue.sort(function (a, b) { return priority(a) - priority(b); });
     queue = queue.slice(0, cap);
     var refs = [];
     function batch(i) {
-      if (i >= queue.length) return Promise.resolve({ id: null, refs: refs });
-      var slice = queue.slice(i, i + 8);
-      return Promise.all(slice.map(function (u) {
-        return fetch(u, { cache: 'force-cache', credentials: 'omit' })
-          .then(function (res) { return res.ok ? res.text() : ''; })
-          .catch(function () { return ''; });
-      })).then(function (texts) {
-        for (var j = 0; j < texts.length; j++) {
-          var id = idInChunk(texts[j]);
-          if (id) return { id: id, refs: refs };
-          chunkUrlsFromText(texts[j]).forEach(function (r) {
-            if (!seen[r]) { seen[r] = 1; refs.push(r); }
-          });
-        }
-        return batch(i + 8);
-      });
+      if (i >= queue.length || Date.now() > deadline) {
+        return Promise.resolve({ ids: [], refs: refs });
+      }
+      var slice = queue.slice(i, i + 16);
+      return Promise.all(slice.map(function (u) { return fetchText(u, 6000); }))
+        .then(function (texts) {
+          for (var j = 0; j < texts.length; j++) {
+            var ids = candidateIds(texts[j]);
+            if (ids.length) return { ids: ids, refs: refs };
+            chunkUrlsFromText(texts[j]).forEach(function (r) {
+              if (!seen[r]) { seen[r] = 1; refs.push(r); }
+            });
+          }
+          return batch(i + 16);
+        });
     }
     return batch(0);
   }
 
-  function discoverActionId() {
+  function discoverActionIds() {
+    var deadline = Date.now() + 45000;
     var urls = [];
     document.querySelectorAll('script[src], link[href]').forEach(function (el) {
       var u = el.src || el.href || '';
@@ -317,16 +389,11 @@ private val QUOTA_SYNC_JS = """
       .catch(function () { return ''; })
       .then(function (html) {
         chunkUrlsFromText(html).forEach(function (u) { urls.push(u); });
-        return scanChunks(urls, 96);
+        return scanChunks(urls, 96, deadline);
       })
       .then(function (r) {
-        if (r.id) return r.id;
-        var refs = r.refs.sort(function (a, b) {
-          var sa = /settings|subscription|billing|plan/i.test(a) ? 0 : 1;
-          var sb = /settings|subscription|billing|plan/i.test(b) ? 0 : 1;
-          return sa - sb;
-        });
-        return scanChunks(refs, 32).then(function (r2) { return r2.id; });
+        if (r.ids.length) return r.ids;
+        return scanChunks(r.refs, 48, deadline).then(function (r2) { return r2.ids; });
       });
   }
 
@@ -335,8 +402,8 @@ private val QUOTA_SYNC_JS = """
     if (paths[0] !== '/') paths.push('/');
     var chain = Promise.resolve(null);
     paths.forEach(function (path) {
-      chain = chain.then(function (quota) {
-        if (quota) return quota;
+      chain = chain.then(function (prev) {
+        if (prev && prev.quota) return prev;
         return fetch(path, {
           method: 'POST',
           credentials: 'include',
@@ -350,50 +417,58 @@ private val QUOTA_SYNC_JS = """
           if (res.status === 400 || res.status === 404 || res.status === 409) {
             return { stale: true };
           }
-          if (!res.ok) return null;
-          return res.text().then(quotaFromRscText);
-        }).catch(function () { return null; });
+          if (!res.ok) return { error: res.status };
+          return res.text().then(function (t) {
+            var q = quotaFromRscText(t);
+            return q ? { quota: q } : { error: 'parse' };
+          });
+        }).catch(function () { return { error: 'network' }; });
       });
     });
     return chain;
   }
 
-  function attempt() {
-    var cached = null;
-    try { cached = localStorage.getItem('vamosQuotaActionId'); } catch (e) {}
-    var first = cached ? postAction(cached) : Promise.resolve({ stale: true });
-    return first.then(function (quota) {
-      if (quota && !quota.stale) return { quota: quota, id: cached };
-      try { localStorage.removeItem('vamosQuotaActionId'); } catch (e) {}
-      return discoverActionId().then(function (id) {
-        if (!id) return { quota: null, id: null };
-        return postAction(id).then(function (q2) {
-          return { quota: (q2 && !q2.stale) ? q2 : null, id: id };
+  var scraped = scrapePage();
+  if (scraped) { done(scraped, null); return; }
+
+  var cached = null;
+  try { cached = localStorage.getItem('vamosQuotaActionId'); } catch (e) {}
+  var first = cached ? postAction(cached) : Promise.resolve({ stale: true });
+  first.then(function (r) {
+    if (r && r.quota) { done(r.quota, cached); return null; }
+    if (r && r.error && r.error !== 'parse') {
+      fail('Kuota belum terbaca — muse.ai menolak bacaan (HTTP ' + r.error +
+        '). Buka akun, pastikan sudah login, tunggu sebentar.');
+      return null;
+    }
+    try { localStorage.removeItem('vamosQuotaActionId'); } catch (e) {}
+    return discoverActionIds().then(function (ids) {
+      if (!ids.length) {
+        fail('Kuota belum terbaca — sumber kuota muse.ai tidak ketemu. ' +
+          'Buka akun yang sudah login dan tunggu beberapa detik.');
+        return null;
+      }
+      var chain = Promise.resolve(null);
+      ids.forEach(function (id) {
+        chain = chain.then(function (prev) {
+          if (prev) return prev;
+          return postAction(id).then(function (res) {
+            return (res && res.quota) ? { quota: res.quota, id: id } : null;
+          });
         });
       });
+      return chain.then(function (hit) {
+        if (hit) { done(hit.quota, hit.id); return; }
+        fail('Kuota belum terbaca — muse.ai berubah. Buka akun yang ' +
+          'sudah login, tunggu beberapa detik, cek lagi Monitor.');
+      });
     });
-  }
-
-  attempt().then(function (r) {
-    if (r.quota) return r;
-    return new Promise(function (resolve) {
-      setTimeout(function () { attempt().then(resolve); }, 3000);
-    });
-  }).then(function (r) {
-    window.__vamosQuotaBusy = false;
-    if (!r.quota) return;
-    window.__vamosQuotaLastOk = Date.now();
-    if (r.id) {
-      try { localStorage.setItem('vamosQuotaActionId', r.id); } catch (e) {}
-    }
-    if (window.VamosQuotaBridge && window.VamosQuotaBridge.onQuota) {
-      window.VamosQuotaBridge.onQuota(JSON.stringify(r.quota));
-    }
   }).catch(function () {
-    window.__vamosQuotaBusy = false;
+    fail('Kuota belum terbaca — koneksi ke muse.ai gagal. Cek lagi Monitor sebentar lagi.');
   });
 })();
 """.trimIndent()
+
 
 class AccountBrowserActivityA : AccountBrowserActivity()
 class AccountBrowserActivityB : AccountBrowserActivity()
@@ -778,6 +853,18 @@ abstract class AccountBrowserActivity : ComponentActivity() {
                     System.currentTimeMillis(),
                 ) ?: return@post
                 QuotaStore(this@AccountBrowserActivity).save(account.id, quota)
+            }
+        }
+
+        @JavascriptInterface
+        fun onQuotaError(reason: String) {
+            mainHandler.post {
+                if (!isMuseHost(webView?.url)) return@post
+                // Never overwrite a good quota with an error note.
+                val store = QuotaStore(this@AccountBrowserActivity)
+                if (store.load(account.id) == null) {
+                    store.saveError(account.id, reason)
+                }
             }
         }
     }

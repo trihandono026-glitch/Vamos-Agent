@@ -153,6 +153,27 @@ class QuotaStore(context: Context) {
             }
         }
         prefs.edit().putString(KEY_PREFIX + accountId, raw).apply()
+        runCatching { errorFileFor(accountId).delete() }
+    }
+
+    private fun errorFileFor(accountId: String): File =
+        File(dir, accountId.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".error")
+
+    /** Why the last quota read failed, shown honestly in Monitor. */
+    fun saveError(accountId: String, reason: String) {
+        if (accountId.isBlank() || reason.isBlank()) return
+        runCatching {
+            dir.mkdirs()
+            errorFileFor(accountId).writeText(reason.take(200))
+        }
+    }
+
+    fun loadError(accountId: String): String? {
+        if (accountId.isBlank()) return null
+        return runCatching {
+            errorFileFor(accountId).takeIf { it.isFile }
+                ?.readText()?.trim()?.takeIf { it.isNotBlank() }
+        }.getOrNull()
     }
 
     fun load(accountId: String): AccountQuota? {
@@ -169,6 +190,7 @@ class QuotaStore(context: Context) {
 
     fun remove(accountId: String) {
         runCatching { fileFor(accountId).delete() }
+        runCatching { errorFileFor(accountId).delete() }
         prefs.edit().remove(KEY_PREFIX + accountId).apply()
     }
 
