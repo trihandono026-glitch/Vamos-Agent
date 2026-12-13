@@ -26,6 +26,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
@@ -44,6 +47,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -54,6 +64,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -67,6 +78,7 @@ import androidx.webkit.WebViewFeature
 import id.vamos.agent.MuseAccount
 import id.vamos.agent.ProfileGate
 import id.vamos.agent.QuotaStore
+import id.vamos.agent.AccountStore
 import id.vamos.agent.parseAccountQuotaJson
 import id.vamos.agent.network.AccountLanes
 import id.vamos.agent.network.AccountNetworkControl
@@ -206,6 +218,8 @@ private val QUOTA_SYNC_JS = """
       weeklyResetText: resetText,
       additionalUsedPercent: addUsed,
       additionalLeftText: addLeft,
+      additionalTotalTokens: (typeof sub.topupTotal === 'number' && sub.topupTotal > 0) ? Math.round(sub.topupTotal) : null,
+      additionalBalanceTokens: (typeof sub.topupBalance === 'number' && sub.topupBalance >= 0) ? Math.round(sub.topupBalance) : null,
       additionalPermanent: addPermanent
     };
   }
@@ -462,9 +476,23 @@ abstract class AccountBrowserActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         webView?.onResume()
+        // Keep this account's quota fresh while it is open.
+        mainHandler.removeCallbacks(quotaTicker)
+        mainHandler.postDelayed(quotaTicker, 60_000)
+    }
+
+    private val quotaTicker = object : Runnable {
+        override fun run() {
+            val view = webView
+            if (view != null && control.mayLoadPage && isMuseHost(view.url)) {
+                view.evaluateJavascript(QUOTA_SYNC_JS, null)
+            }
+            mainHandler.postDelayed(this, 60_000)
+        }
     }
 
     override fun onPause() {
+        mainHandler.removeCallbacks(quotaTicker)
         CookieManager.getInstance().flush()
         webView?.onPause()
         super.onPause()
@@ -582,7 +610,7 @@ abstract class AccountBrowserActivity : ComponentActivity() {
                 ) {
                     handler.cancel()
                     pageLoading = false
-                    pageError = "Koneksi aman gagal (SSL). Periksa jam/tanggal HP, lalu coba lagi."
+                    pageError = "Koneksi aman gagal. Periksa jam/tanggal HP, lalu coba lagi."
                     refreshUi()
                 }
 
@@ -614,7 +642,7 @@ abstract class AccountBrowserActivity : ComponentActivity() {
                     // applied: bounded auto-reconnect to the same
                     // configured endpoint, page held meanwhile.
                     val delay = control.onConnectionLost(
-                        "koneksi proxy terputus"
+                        "koneksi terputus"
                     )
                     if (delay != null) {
                         holdPage(view)
@@ -622,9 +650,7 @@ abstract class AccountBrowserActivity : ComponentActivity() {
                     } else {
                         // Direct mode: show the failure + retry instead
                         // of a silent black page.
-                        pageError = "Halaman gagal dimuat" +
-                            (error.description?.let { " ($it)" } ?: "") +
-                            ". Periksa koneksi, lalu coba lagi."
+"Halaman gagal dimuat. Periksa koneksi, lalu coba lagi."
                     }
                     refreshUi()
                 }
@@ -753,17 +779,17 @@ abstract class AccountBrowserActivity : ComponentActivity() {
      */
     private fun applyProxy(done: (Boolean, String) -> Unit) {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
-            done(false, "WebView perangkat tidak mendukung proxy override")
+            done(false, "perangkat tidak mendukung VPN per akun")
             return
         }
         val upstream = when (control.mode) {
             AccountNetworkMode.LOCAL_PROXY -> null
             AccountNetworkMode.PROXY -> proxyConfig ?: run {
-                done(false, "proxy upstream belum dikonfigurasi untuk akun ini")
+                done(false, "VPN belum siap untuk akun ini")
                 return
             }
             else -> {
-                done(false, "mode jaringan tidak memakai proxy")
+                done(false, "mode tidak memakai VPN")
                 return
             }
         }
@@ -776,8 +802,7 @@ abstract class AccountBrowserActivity : ComponentActivity() {
         } catch (e: Exception) {
             done(
                 false,
-                "proxy lokal lane ${AccountLanes.letterForLane(lane)} " +
-                    "gagal di port ${AccountLanes.portForLane(lane)}: ${e.message}",
+                "VPN akun ini gagal mulai: ${e.message}",
             )
             return
         }
@@ -860,27 +885,121 @@ abstract class AccountBrowserActivity : ComponentActivity() {
         @Suppress("UNUSED_EXPRESSION") tick
 
         Column(modifier = Modifier.fillMaxSize()) {
+            // Thin dark bar: home, account chip + quota, refresh, menu.
+            var accountMenu by remember { androidx.compose.runtime.mutableStateOf(false) }
+            var moreMenu by remember { androidx.compose.runtime.mutableStateOf(false) }
+            val quotaPct = QuotaStore(this@AccountBrowserActivity)
+                .load(account.id)?.weeklyRemainingPercent
             Row(
-                modifier = Modifier.fillMaxWidth().background(Panel)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().background(Ink)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { finish() }) { Text("‹ Akun", color = Amber) }
-                Text(
-                    account.displayName,
-                    color = Paper,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(
-                    onClick = { if (control.mayLoadPage) webView?.loadUrl(MUSE_HOME) },
-                ) { Text("Beranda", color = Muted) }
-                TextButton(
-                    onClick = { if (control.mayLoadPage) webView?.reload() },
-                ) { Text("Muat ulang", color = Muted) }
+                Box(Modifier.size(38.dp).clickable { finish() },
+                    contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.size(21.dp)) {
+                        val stroke = size.minDimension * 0.11f
+                        val roof = Path().apply {
+                            moveTo(size.width * 0.08f, size.height * 0.48f)
+                            lineTo(size.width * 0.50f, size.height * 0.10f)
+                            lineTo(size.width * 0.92f, size.height * 0.48f)
+                        }
+                        drawPath(roof, Amber, style = Stroke(stroke, cap = StrokeCap.Round))
+                        drawLine(Amber, Offset(size.width * 0.22f, size.height * 0.42f),
+                            Offset(size.width * 0.22f, size.height * 0.90f), stroke, StrokeCap.Round)
+                        drawLine(Amber, Offset(size.width * 0.78f, size.height * 0.42f),
+                            Offset(size.width * 0.78f, size.height * 0.90f), stroke, StrokeCap.Round)
+                        drawLine(Amber, Offset(size.width * 0.22f, size.height * 0.90f),
+                            Offset(size.width * 0.78f, size.height * 0.90f), stroke, StrokeCap.Round)
+                    }
+                }
+                Box(Modifier.weight(1f)) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(999.dp))
+                            .background(Color(0xFF24304A))
+                            .clickable { accountMenu = true }
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(account.displayName, color = Color.White,
+                            fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                            maxLines = 1)
+                        if (quotaPct != null) {
+                            Spacer(Modifier.width(8.dp))
+                            Text("$quotaPct%", color = Amber, fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text("▾", color = Color.White, fontSize = 13.sp)
+                    }
+                    DropdownMenu(expanded = accountMenu,
+                        onDismissRequest = { accountMenu = false }) {
+                        val others = AccountStore(this@AccountBrowserActivity)
+                            .load().filter { it.id != account.id }
+                        if (others.isEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("Tidak ada akun lain") },
+                                onClick = { accountMenu = false })
+                        }
+                        others.forEach { other ->
+                            DropdownMenuItem(
+                                text = { Text(other.displayName) },
+                                onClick = {
+                                    accountMenu = false
+                                    startActivity(openIntent(
+                                        this@AccountBrowserActivity, other, null,
+                                        null, confirmEmergency))
+                                    finish()
+                                })
+                        }
+                    }
+                }
+                Box(Modifier.size(38.dp).clickable {
+                    if (control.mayLoadPage) webView?.reload()
+                }, contentAlignment = Alignment.Center) {
+                    Canvas(Modifier.size(20.dp)) {
+                        val stroke = size.minDimension * 0.11f
+                        drawArc(Color.White, -60f, 300f, false,
+                            topLeft = Offset(size.width * 0.14f, size.height * 0.14f),
+                            size = androidx.compose.ui.geometry.Size(
+                                size.width * 0.72f, size.height * 0.72f),
+                            style = Stroke(stroke, cap = StrokeCap.Round))
+                        val head = Path().apply {
+                            moveTo(size.width * 0.86f, size.height * 0.06f)
+                            lineTo(size.width * 0.88f, size.height * 0.34f)
+                            lineTo(size.width * 0.60f, size.height * 0.26f)
+                            close()
+                        }
+                        drawPath(head, Color.White)
+                    }
+                }
+                Box {
+                    Box(Modifier.size(38.dp).clickable { moreMenu = true },
+                        contentAlignment = Alignment.Center) {
+                        Text("⋮", color = Color.White, fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold)
+                    }
+                    DropdownMenu(expanded = moreMenu,
+                        onDismissRequest = { moreMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Beranda Muse") },
+                            onClick = {
+                                moreMenu = false
+                                if (control.mayLoadPage) webView?.loadUrl(MUSE_HOME)
+                            })
+                        DropdownMenuItem(
+                            text = { Text("Reset sesi akun ini") },
+                            onClick = {
+                                moreMenu = false
+                                ProfileGate.deleteProfile(account)
+                                if (control.mayLoadPage) webView?.loadUrl(MUSE_HOME)
+                            })
+                        DropdownMenuItem(
+                            text = { Text("Tutup") },
+                            onClick = { moreMenu = false; finish() })
+                    }
+                }
             }
-
-            NetworkBar(refresh)
 
             when {
                 !profileAttached -> BlockedMessage(
@@ -919,171 +1038,26 @@ abstract class AccountBrowserActivity : ComponentActivity() {
                         }
                     }
                 }
-                else -> BlockedMessage(
-                    "Halaman ditahan untuk akun ini: ${control.statusLabel()}.\n" +
-                        "Akun lain tidak terpengaruh."
-                )
-            }
-        }
-    }
-
-    @Composable
-    private fun NetworkBar(refresh: () -> Unit) {
-        var expanded by remember { androidx.compose.runtime.mutableStateOf(false) }
-        var confirmEmergencyDialog by remember {
-            androidx.compose.runtime.mutableStateOf(false)
-        }
-        Column(
-            modifier = Modifier.fillMaxWidth().background(Panel)
-                .padding(horizontal = 12.dp, vertical = 4.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    control.statusLabel(),
-                    color = Amber,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    modifier = Modifier.weight(1f),
-                )
-                if (control.state == AccountNetworkState.EmergencyDisconnected) {
-                    TextButton(onClick = {
-                        control.rearm()
-                        syncNetwork(refresh)
-                    }) { Text("Aktifkan lagi", color = Amber, fontSize = 12.sp) }
-                }
-                TextButton(onClick = { expanded = !expanded }) {
-                    Text(
-                        if (expanded) "Tutup" else "Jaringan",
-                        color = Muted,
-                        fontSize = 12.sp,
-                    )
-                }
-            }
-            if (expanded) {
-                Text(
-                    "LANE ${AccountLanes.letterForLane(lane)} " +
-                        "127.0.0.1:${AccountLanes.portForLane(lane)} · " +
-                        "pengaturan akun ini saja",
-                    color = Muted,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp,
-                )
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                else -> Column(
+                    modifier = Modifier.fillMaxSize().background(Bg).padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                 ) {
-                    ModeChip("Direkt", AccountNetworkMode.NORMAL, refresh)
-                    ModeChip("Lokal", AccountNetworkMode.LOCAL_PROXY, refresh)
-                    ModeChip("Upstream", AccountNetworkMode.PROXY, refresh)
-                    ModeChip("Tunnel", AccountNetworkMode.TUNNEL, refresh)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (control.state == AccountNetworkState.Off) {
-                        TextButton(onClick = {
-                            control.switchOn()
+                    Text("Akun ini sedang ditahan.", color = Paper)
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = {
+                            if (control.state ==
+                                AccountNetworkState.EmergencyDisconnected
+                            ) control.rearm() else control.switchOn()
                             syncNetwork(refresh)
-                        }) { Text("Nyalakan", color = Amber) }
-                    } else if (
-                        control.state != AccountNetworkState.EmergencyDisconnected
-                    ) {
-                        TextButton(onClick = {
-                            control.switchOff()
-                            syncNetwork(refresh)
-                        }) { Text("Matikan", color = Muted) }
-                    }
-                    TextButton(onClick = {
-                        control.setAutoReconnect(!control.autoReconnect)
-                        persistSettings()
-                        refresh()
-                    }) {
-                        Text(
-                            if (control.autoReconnect) {
-                                "Auto-reconnect: ON"
-                            } else {
-                                "Auto-reconnect: OFF"
-                            },
-                            color = if (control.autoReconnect) Amber else Muted,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    if (
-                        control.state != AccountNetworkState.EmergencyDisconnected
-                    ) {
-                        TextButton(onClick = {
-                            // Guard against accidental taps: emergency
-                            // disconnect asks first (owner can disable
-                            // the confirmation in Pengaturan).
-                            if (confirmEmergency) {
-                                confirmEmergencyDialog = true
-                            } else {
-                                doEmergencyDisconnect(refresh)
-                            }
-                        }) {
-                            Text(
-                                "Emergency Disconnect",
-                                color = Danger,
-                                fontSize = 12.sp,
-                            )
-                        }
-                    }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Amber, contentColor = Ink),
+                    ) { Text("Aktifkan lagi") }
                 }
             }
         }
-        if (confirmEmergencyDialog) {
-            AlertDialog(
-                onDismissRequest = { confirmEmergencyDialog = false },
-                title = { Text("Putus darurat akun ini?") },
-                text = {
-                    Text(
-                        "Halaman ${account.displayName} ditahan sampai kamu " +
-                            "menekan Aktifkan lagi. Akun lain tidak terpengaruh."
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        confirmEmergencyDialog = false
-                        doEmergencyDisconnect(refresh)
-                    }) { Text("Putus darurat", color = Danger) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { confirmEmergencyDialog = false }) {
-                        Text("Batal")
-                    }
-                },
-            )
-        }
-    }
-
-    private fun doEmergencyDisconnect(refresh: () -> Unit) {
-        control.emergencyDisconnect()
-        persistSettings()
-        stopForwarder(emergency = true)
-        webView?.let { holdPage(it) }
-        clearProxy { refresh() }
-        refresh()
-    }
-
-    @Composable
-    private fun ModeChip(
-        label: String,
-        mode: AccountNetworkMode,
-        refresh: () -> Unit,
-    ) {
-        val selected = control.mode == mode &&
-            control.state != AccountNetworkState.Off &&
-            control.state != AccountNetworkState.EmergencyDisconnected
-        Button(
-            onClick = {
-                control.selectMode(mode)
-                syncNetwork(refresh)
-            },
-            colors = ButtonDefaults.buttonColors(
-                containerColor = if (selected) Amber else Bg,
-                contentColor = if (selected) Ink else Paper,
-            ),
-        ) { Text(label, fontSize = 13.sp) }
     }
 
     @Composable

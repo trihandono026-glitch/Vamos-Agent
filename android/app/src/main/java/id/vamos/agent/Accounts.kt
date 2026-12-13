@@ -68,8 +68,11 @@ sealed interface QuotaState {
         val label: String,
         val weeklyRemainingPercent: Int? = null,
         val weeklyResetText: String = "",
+        val weeklyUsedPercent: Int? = null,
         val additionalUsedPercent: Int? = null,
         val additionalLeftText: String = "",
+        val additionalTotalTokens: Long? = null,
+        val additionalBalanceTokens: Long? = null,
         val syncedAtMillis: Long = 0L,
     ) : QuotaState
 }

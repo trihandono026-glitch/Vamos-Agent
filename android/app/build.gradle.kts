@@ -12,8 +12,9 @@ android {
         applicationId = "id.vamos.agent"
         minSdk = 26
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.3.1"
+        versionCode = 5
+        versionName = "0.4.0"
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     buildTypes {
@@ -50,5 +51,19 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
+    // Embedded Tor (Guardian Project, BSD-3): Vamos VPN tunnel.
+    implementation("info.guardianproject:tor-android:0.4.8.22") {
+        exclude(group = "androidx.localbroadcastmanager")
+    }
+    implementation("info.guardianproject:jtorctl:0.4.5.7")
+
     testImplementation("junit:junit:4.13.2")
+}
+
+configurations.all {
+    resolutionStrategy {
+        force("org.jetbrains.kotlin:kotlin-stdlib:2.0.20")
+        force("org.jetbrains.kotlin:kotlin-stdlib-jdk7:2.0.20")
+        force("org.jetbrains.kotlin:kotlin-stdlib-jdk8:2.0.20")
+    }
 }

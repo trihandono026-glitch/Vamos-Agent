@@ -1,6 +1,11 @@
 package id.vamos.agent
 
 import android.Manifest
+import android.content.Intent
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.net.Uri
+import android.os.CancellationSignal
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -56,6 +61,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.indication
+import androidx.compose.material3.ripple
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -70,9 +85,11 @@ import id.vamos.agent.network.AccountNetworkCardStore
 import id.vamos.agent.network.AccountNetworkMode
 import id.vamos.agent.network.AccountNetworkSettings
 import id.vamos.agent.network.NetworkManager
-import id.vamos.agent.network.NetworkPanel
 import id.vamos.agent.network.NetworkStore
 import id.vamos.agent.network.NetworkSupervisorService
+import id.vamos.agent.network.ProxyConfig
+import id.vamos.agent.network.ProxyType
+import id.vamos.agent.network.VamosVpn
 import id.vamos.agent.network.freshAccountNetworkSettings
 import id.vamos.agent.network.toRoute
 import org.json.JSONArray
@@ -83,6 +100,9 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.security.MessageDigest
+import java.security.SecureRandom
+import android.util.Base64
 
 /* Vamos — terang, ringkas, padat. 5 tab: Akun, Tim, Monitor, VPN, Atur. */
 
@@ -108,9 +128,10 @@ private val VamosThemes = listOf(
 private fun themeFor(a: MuseAccount) = VamosThemes[Math.floorMod(a.colorTheme, VamosThemes.size)]
 private val AvatarSymbols = listOf("", "★", "✦", "◆", "▲", "●", "V", "⚡")
 
-private enum class Tab(val label: String, val icon: String) {
-    AKUN("Akun", "▦"), TIM("Tim", "💬"), MONITOR("Monitor", "◉"),
-    VPN("VPN", "🛡"), ATUR("Atur", "⚙"),
+private enum class Tab(val label: String, val icon: TabIconKind) {
+    AKUN("Akun", TabIconKind.GRID), TIM("Tim", TabIconKind.CHAT),
+    MONITOR("Monitor", TabIconKind.PULSE), VPN("VPN", TabIconKind.SHIELD),
+    ATUR("Atur", TabIconKind.GEAR),
 }
 private enum class AccountFilter(val label: String) { SEMUA("Semua"), AKTIF("Aktif"), BARU("Baru") }
 
@@ -132,6 +153,21 @@ private class UiPrefs(context: Context) {
     var vpnAccounts: Set<String>
         get() = p.getStringSet("vpn_accounts", emptySet()) ?: emptySet()
         set(v) = p.edit().putStringSet("vpn_accounts", v).apply()
+    var notifOn: Boolean
+        get() = p.getBoolean("notif_on", true)
+        set(v) = p.edit().putBoolean("notif_on", v).apply()
+    var autoUpdate: Boolean
+        get() = p.getBoolean("auto_update", true)
+        set(v) = p.edit().putBoolean("auto_update", v).apply()
+    var fingerprintOn: Boolean
+        get() = p.getBoolean("fingerprint_on", false)
+        set(v) = p.edit().putBoolean("fingerprint_on", v).apply()
+    var pinSalt: String
+        get() = p.getString("pin_salt", "") ?: ""
+        set(v) = p.edit().putString("pin_salt", v).apply()
+    var pinHash: String
+        get() = p.getString("pin_hash", "") ?: ""
+        set(v) = p.edit().putString("pin_hash", v).apply()
 
     fun loadMessages(): List<TeamMsg> = runCatching {
         val arr = JSONArray(p.getString("team_msgs", "[]"))
@@ -146,7 +182,8 @@ private class UiPrefs(context: Context) {
         val arr = JSONArray()
         msgs.takeLast(300).forEach {
             arr.put(JSONObject().put("t", it.text).put("to", it.target)
-                .put("task", it.isTask).put("at", it.atMillis))
+                .put("task", it.isTask).put("at", it.atMillis)
+                .put("st", it.status))
         }
         p.edit().putString("team_msgs", arr.toString()).apply()
     }
@@ -154,7 +191,10 @@ private class UiPrefs(context: Context) {
 
 private data class TeamMsg(
     val text: String, val target: String, val isTask: Boolean, val atMillis: Long,
+    val status: String = "terkirim",
 )
+
+private val CommandStatuses = listOf("terkirim", "diteruskan", "dikerjakan", "selesai")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -185,7 +225,6 @@ private fun VamosApp() {
     var popup by remember { mutableStateOf<MuseAccount?>(null) }
     var deleting by remember { mutableStateOf<MuseAccount?>(null) }
     var resetting by remember { mutableStateOf<MuseAccount?>(null) }
-    var showNetwork by remember { mutableStateOf(false) }
     var confirmEmergency by remember { mutableStateOf(appSettings.confirmEmergency) }
     var openAfterAdd by remember { mutableStateOf(appSettings.openAfterAdd) }
     var ownerName by remember { mutableStateOf(ui.ownerName) }
@@ -194,6 +233,22 @@ private fun VamosApp() {
     var vpnOn by remember { mutableStateOf(ui.vpnOn) }
     var vpnServer by remember { mutableStateOf(ui.vpnServer) }
     var vpnAccounts by remember { mutableStateOf(ui.vpnAccounts) }
+    var vpnState by remember { mutableStateOf(VamosVpn.state) }
+    var vpnExitIp by remember { mutableStateOf(VamosVpn.exitIp) }
+    var autoUpdate by remember { mutableStateOf(ui.autoUpdate) }
+    var updateNote by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        VamosVpn.setListener { st, ip ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                vpnState = st; vpnExitIp = ip
+            }
+        }
+        if (vpnOn && VamosVpn.state == VamosVpn.State.OFF) {
+            VamosVpn.start(context, vpnServer)
+        }
+        if (autoUpdate) checkForUpdate(context) { updateNote = it }
+    }
     val networkStore = remember { NetworkStore(context) }
     val networkManager = remember { NetworkManager().also { it.restoreConfigs(networkStore.load()) } }
     val cardStore = remember { AccountNetworkCardStore(context) }
@@ -246,9 +301,29 @@ private fun VamosApp() {
         val updated = account.copy(lastOpenedAtMillis = now)
         persist(accounts.map { if (it.id == account.id) updated else it })
         popup = null
+        val useVpn = vpnOn && account.id in vpnAccounts
+        if (useVpn && VamosVpn.state == VamosVpn.State.OFF) {
+            VamosVpn.start(context, vpnServer)
+        }
+        val baseSettings = settingsFor(account, indexOf(account))
+        val openSettings = if (useVpn) baseSettings.copy(
+            mode = AccountNetworkMode.PROXY, networkOn = true,
+            emergencyDisconnected = false,
+            updatedAtMillis = System.currentTimeMillis(),
+        ) else baseSettings.copy(
+            mode = AccountNetworkMode.NORMAL, networkOn = true,
+            emergencyDisconnected = false,
+            updatedAtMillis = System.currentTimeMillis(),
+        )
+        cardStore.save(openSettings)
+        cardSettings = cardSettings + (account.id to openSettings)
         context.startActivity(AccountBrowserActivity.openIntent(context, updated,
-            networkManager.configFor(account.id)?.redacted(),
-            settingsFor(account, indexOf(account)), confirmEmergency = confirmEmergency))
+            if (useVpn) ProxyConfig(
+                accountId = account.id, type = ProxyType.SOCKS,
+                host = "127.0.0.1", port = VamosVpn.SOCKS_PORT,
+                regionLabel = vpnServer,
+            ) else null,
+            openSettings, confirmEmergency = confirmEmergency))
     }
 
     fun createAccount(name: String, task: String, avatar: String, theme: Int, openAfter: Boolean) {
@@ -276,48 +351,70 @@ private fun VamosApp() {
         deleting = null; popup = null
     }
 
-    if (showNetwork) {
-        NetworkPanel(accounts, networkManager,
-            onConfigsChanged = { networkStore.save(networkManager) },
-            onClose = { showNetwork = false })
-        return
-    }
-
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
-            when (tab) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    (fadeIn(tween(220)) + slideInHorizontally(tween(220)) { it / 12 })
+                        .togetherWith(fadeOut(tween(160)))
+                },
+                label = "tab",
+            ) { currentTab ->
+            when (currentTab) {
                 Tab.AKUN -> AccountsScreen(accounts, filter, { filter = it }, grid,
+                    onGrid = { grid = it; ui.grid = it },
                     settingsFor = { settingsFor(it, indexOf(it)) },
                     onOpen = { openAccount(it) }, onPopup = { popup = it },
                     onAdd = { showAdd = true })
-                Tab.TIM -> TeamScreen(ownerName, accounts, messages) { msg ->
-                    messages = (messages + msg).takeLast(300)
-                    ui.saveMessages(messages)
-                    if (msg.isTask) persist(accounts.map {
-                        if (msg.target == "Semua" || it.displayName == msg.target)
-                            it.copy(taskLabel = msg.text) else it
+                Tab.TIM -> TeamScreen(ownerName,
+                    onOwnerName = { ownerName = it; ui.ownerName = it },
+                    accounts, messages,
+                    onSend = { msg ->
+                        val stored = if (msg.isTask)
+                            msg.copy(status = "diteruskan") else msg
+                        messages = (messages + stored).takeLast(300)
+                        ui.saveMessages(messages)
+                        if (msg.isTask) persist(accounts.map {
+                            if (msg.target == "Semua" || it.displayName == msg.target)
+                                it.copy(taskLabel = msg.text) else it
+                        })
+                    },
+                    onAdvanceStatus = { index ->
+                        messages = messages.mapIndexed { i, m ->
+                            if (i == index) {
+                                val next = CommandStatuses.getOrNull(
+                                    CommandStatuses.indexOf(m.status) + 1) ?: m.status
+                                m.copy(status = next)
+                            } else m
+                        }
+                        ui.saveMessages(messages)
                     })
-                }
                 Tab.MONITOR -> MonitorScreen(accounts, activityStore,
                     settingsFor = { settingsFor(it, indexOf(it)) },
                     onOpen = { openAccount(it) },
                     onCloseSession = { AccountBrowserActivity.closeSession(context, it) },
                     onReset = { resetting = it })
                 Tab.VPN -> VpnScreen(accounts, vpnOn, vpnServer, vpnAccounts,
-                    onPower = { vpnOn = it; ui.vpnOn = it },
-                    onServer = { vpnServer = it; ui.vpnServer = it },
+                    vpnState, vpnExitIp,
+                    onPower = { on ->
+                        vpnOn = on; ui.vpnOn = on
+                        if (on) VamosVpn.start(context, vpnServer)
+                        else VamosVpn.stop(context)
+                    },
+                    onServer = { name ->
+                        vpnServer = name; ui.vpnServer = name
+                        if (vpnOn) VamosVpn.switchCountry(context, name)
+                    },
                     onToggleAccount = { id, on ->
                         vpnAccounts = if (on) vpnAccounts + id else vpnAccounts - id
                         ui.vpnAccounts = vpnAccounts
                     })
-                Tab.ATUR -> SettingsScreen(accounts.size, ownerName,
-                    onOwnerName = { ownerName = it; ui.ownerName = it },
-                    grid = grid, onGrid = { grid = it; ui.grid = it },
-                    confirmEmergency = confirmEmergency,
-                    onConfirmEmergency = { confirmEmergency = it; appSettings.confirmEmergency = it },
-                    openAfterAdd = openAfterAdd,
-                    onOpenAfterAdd = { openAfterAdd = it; appSettings.openAfterAdd = it },
-                    onNetwork = { showNetwork = true })
+                Tab.ATUR -> SettingsScreen(
+                    updateNote = updateNote,
+                    onCheckUpdate = { checkForUpdate(context) { updateNote = it } },
+                )
+            }
             }
         }
         BottomNav(tab) { tab = it }
@@ -339,11 +436,10 @@ private fun VamosApp() {
     }
 
     popup?.let { account ->
-        AccountPopup(account, settingsFor(account, indexOf(account)),
+        AccountPopup(account, account.id in vpnAccounts && vpnOn,
             onDismiss = { popup = null }, onOpen = { openAccount(account) },
             onEdit = { editing = account }, onReset = { resetting = account },
-            onDelete = { deleting = account },
-            onNetworkChange = { applyCardSettings(it, account) })
+            onDelete = { deleting = account })
     }
 
     deleting?.let { account ->
@@ -372,7 +468,7 @@ private fun VamosApp() {
 @Composable
 private fun Header(title: String, sub: String = "") {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Black,
+        Text(title, color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Black,
             modifier = Modifier.weight(1f))
         if (sub.isNotBlank()) Text(sub, color = Muted, fontSize = 12.sp)
     }
@@ -380,8 +476,10 @@ private fun Header(title: String, sub: String = "") {
 
 @Composable
 private fun PanelBox(content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
-        .border(1.dp, Edge, RoundedCornerShape(14.dp)).padding(12.dp)) { content() }
+    Box(Modifier.fillMaxWidth()
+        .shadow(3.dp, RoundedCornerShape(18.dp), clip = false)
+        .clip(RoundedCornerShape(18.dp)).background(Card)
+        .border(1.dp, Edge, RoundedCornerShape(18.dp)).padding(16.dp)) { content() }
 }
 
 @Composable
@@ -389,8 +487,8 @@ private fun Chip(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(Modifier.clip(RoundedCornerShape(999.dp))
         .background(if (selected) Amber else Card)
         .border(1.dp, if (selected) Amber else Edge, RoundedCornerShape(999.dp))
-        .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp)) {
-        Text(label, color = Ink, fontSize = 12.sp,
+        .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text(label, color = Ink, fontSize = 14.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
     }
 }
@@ -407,8 +505,7 @@ private fun AvatarBadge(account: MuseAccount, size: Int, fontSize: Int) {
 }
 
 private fun statusLabel(a: MuseAccount, s: AccountNetworkSettings) = when {
-    s.emergencyDisconnected -> "terputus"
-    !s.networkOn -> "jaringan mati"
+    s.emergencyDisconnected || !s.networkOn -> "ditahan"
     a.lastOpenedAtMillis == 0L -> "baru"
     else -> "siap"
 }
@@ -427,22 +524,22 @@ private fun QuotaLine(accountId: String) {
         Text(when (quota) {
             QuotaState.Unavailable -> "Weekly · —"
             is QuotaState.Known -> quota.label
-        }, color = Muted, fontSize = 10.sp)
+        }, color = Muted, fontSize = 12.sp)
     }
 }
 
 @Composable
 private fun BottomNav(tab: Tab, onTab: (Tab) -> Unit) {
     Row(Modifier.fillMaxWidth().background(Card).border(1.dp, Edge)
-        .padding(horizontal = 4.dp, vertical = 6.dp)) {
+        .padding(horizontal = 6.dp, vertical = 8.dp)) {
         Tab.entries.forEach { t ->
             val sel = t == tab
             Column(Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
                 .background(if (sel) AmberSoft else Color.Transparent)
-                .clickable { onTab(t) }.padding(vertical = 4.dp),
+                .clickable { onTab(t) }.padding(vertical = 7.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(t.icon, color = if (sel) Ink else Muted, fontSize = 16.sp)
-                Text(t.label, color = if (sel) Ink else Muted, fontSize = 10.sp,
+                TabIcon(t.icon, if (sel) Ink else Muted, Modifier.size(25.dp))
+                Text(t.label, color = if (sel) Ink else Muted, fontSize = 12.sp,
                     fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal)
             }
         }
@@ -454,7 +551,8 @@ private fun BottomNav(tab: Tab, onTab: (Tab) -> Unit) {
 @Composable
 private fun AccountsScreen(
     accounts: List<MuseAccount>, filter: AccountFilter, onFilter: (AccountFilter) -> Unit,
-    grid: Boolean, settingsFor: (MuseAccount) -> AccountNetworkSettings,
+    grid: Boolean, onGrid: (Boolean) -> Unit,
+    settingsFor: (MuseAccount) -> AccountNetworkSettings,
     onOpen: (MuseAccount) -> Unit, onPopup: (MuseAccount) -> Unit, onAdd: () -> Unit,
 ) {
     val now = System.currentTimeMillis()
@@ -468,13 +566,17 @@ private fun AccountsScreen(
     }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item { Spacer(Modifier.height(10.dp)); Header("Vamos", "${accounts.size} akun") }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
                     AccountFilter.entries.forEach {
                         Chip(it.label, filter == it) { onFilter(it) }
                     }
+                    Spacer(Modifier.weight(1f))
+                    Chip("Grid", grid) { onGrid(true) }
+                    Chip("Daftar", !grid) { onGrid(false) }
                 }
             }
             if (accounts.isEmpty()) item {
@@ -502,10 +604,10 @@ private fun AccountsScreen(
             }
             item { Spacer(Modifier.height(64.dp)) }
         }
-        Box(Modifier.align(Alignment.BottomEnd).padding(16.dp).size(48.dp)
+        Box(Modifier.align(Alignment.BottomEnd).padding(18.dp).size(60.dp)
             .clip(CircleShape).background(Amber).clickable(onClick = onAdd),
             contentAlignment = Alignment.Center) {
-            Text("+", color = Ink, fontSize = 26.sp, fontWeight = FontWeight.Black)
+            Text("+", color = Ink, fontSize = 32.sp, fontWeight = FontWeight.Black)
         }
     }
 }
@@ -515,15 +617,20 @@ private fun AccountCard(
     account: MuseAccount, settings: AccountNetworkSettings, compact: Boolean,
     onOpen: () -> Unit, onPopup: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card)
-        .border(1.dp, Edge, RoundedCornerShape(14.dp))
-        .clickable(onClick = onOpen).padding(11.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val t = themeFor(account)
+    Column(Modifier.fillMaxWidth()
+        .shadow(4.dp, RoundedCornerShape(20.dp), clip = false)
+        .clip(RoundedCornerShape(20.dp))
+        .background(Brush.linearGradient(
+            listOf(Card, t.from.copy(alpha = 0.16f))))
+        .border(1.dp, Edge, RoundedCornerShape(20.dp))
+        .clickable(onClick = onOpen).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AvatarBadge(account, if (compact) 36 else 40, 16)
+            AvatarBadge(account, if (compact) 48 else 54, 21)
             Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
-                Text(account.displayName, color = Ink, fontSize = 14.sp,
+                Text(account.displayName, color = Ink, fontSize = 17.sp,
                     fontWeight = FontWeight.Bold, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -534,7 +641,7 @@ private fun AccountCard(
                         else -> Amber
                     }))
                     Spacer(Modifier.width(5.dp))
-                    Text(statusLabel(account, settings), color = Muted, fontSize = 11.sp)
+                    Text(statusLabel(account, settings), color = Muted, fontSize = 13.sp)
                 }
             }
             Text("•••", color = Muted, fontWeight = FontWeight.Bold,
@@ -551,8 +658,10 @@ private fun AccountCard(
 
 @Composable
 private fun TeamScreen(
-    ownerName: String, accounts: List<MuseAccount>,
+    ownerName: String, onOwnerName: (String) -> Unit,
+    accounts: List<MuseAccount>,
     messages: List<TeamMsg>, onSend: (TeamMsg) -> Unit,
+    onAdvanceStatus: (Int) -> Unit,
 ) {
     var draft by remember { mutableStateOf("") }
     var target by remember { mutableStateOf("Semua") }
@@ -562,6 +671,8 @@ private fun TeamScreen(
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.size - 1)
     }
     val me = ownerName.ifBlank { "Kamu" }
+    var editingName by remember { mutableStateOf(false) }
+    var nameDraft by remember(ownerName) { mutableStateOf(ownerName) }
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         Spacer(Modifier.height(10.dp))
         Header("Tim")
@@ -569,7 +680,7 @@ private fun TeamScreen(
         Row(Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            MemberDot(me, Amber); MemberDot("GM", Color(0xFF2A8A96))
+            Box(Modifier.clickable { editingName = true }) { MemberDot(me, Amber) }
             accounts.forEach { a ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AvatarBadge(a, 26, 11); Spacer(Modifier.width(4.dp))
@@ -577,13 +688,28 @@ private fun TeamScreen(
                 }
             }
         }
-        Spacer(Modifier.height(8.dp))
+        if (editingName) {
+            Row(verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(nameDraft, { nameDraft = it },
+                    placeholder = { Text("Nama kamu") }, singleLine = true,
+                    modifier = Modifier.weight(1f), shape = RoundedCornerShape(10.dp))
+                Button(onClick = {
+                    onOwnerName(nameDraft.trim()); editingName = false
+                }, shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Amber, contentColor = Ink)) {
+                    Text("Simpan", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         LazyColumn(state = listState, modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (messages.isEmpty()) item {
                 Text("Tulis pesan untuk tim di bawah.", color = Muted, fontSize = 13.sp)
             }
-            items(messages) { msg ->
+            items(messages.withIndex().toList(), key = { it.index }) { (index, msg) ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     Column(Modifier.fillMaxWidth(0.82f)
                         .clip(RoundedCornerShape(14.dp, 14.dp, 4.dp, 14.dp))
@@ -591,8 +717,20 @@ private fun TeamScreen(
                         Text("$me → ${msg.target}" + if (msg.isTask) " · tugas" else "",
                             color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         Text(msg.text, color = Ink, fontSize = 14.sp)
-                        Text(formatTime(msg.atMillis), color = Muted, fontSize = 10.sp,
-                            modifier = Modifier.align(Alignment.End))
+                        Row(Modifier.align(Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            if (msg.isTask) {
+                                Text(msg.status, color = if (msg.status == "selesai")
+                                    OkGreen else Muted, fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                        .background(Card)
+                                        .clickable { onAdvanceStatus(index) }
+                                        .padding(horizontal = 7.dp, vertical = 2.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(formatTime(msg.atMillis), color = Muted, fontSize = 10.sp)
+                        }
                     }
                 }
             }
@@ -641,7 +779,7 @@ private fun MemberDot(name: String, color: Color) {
 // ------------------------------------------------------------------- VPN
 
 private val VpnCountries = listOf(
-    "⚡" to "Server Tercepat", "🇸🇬" to "Singapura", "🇯🇵" to "Jepang",
+    null to "Server Tercepat", "🇸🇬" to "Singapura", "🇯🇵" to "Jepang",
     "🇺🇸" to "AS", "🇨🇦" to "Kanada", "🇳🇱" to "Belanda", "🇨🇭" to "Swiss",
     "🇳🇴" to "Norwegia", "🇵🇱" to "Polandia", "🇷🇴" to "Rumania", "🇲🇽" to "Meksiko",
 )
@@ -649,11 +787,12 @@ private val VpnCountries = listOf(
 @Composable
 private fun VpnScreen(
     accounts: List<MuseAccount>, on: Boolean, server: String,
-    vpnAccounts: Set<String>, onPower: (Boolean) -> Unit,
+    vpnAccounts: Set<String>, vpnState: VamosVpn.State, exitIp: String?,
+    onPower: (Boolean) -> Unit,
     onServer: (String) -> Unit, onToggleAccount: (String, Boolean) -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Spacer(Modifier.height(10.dp)); Header("Vamos VPN") }
         item {
             PanelBox {
@@ -664,14 +803,21 @@ private fun VpnScreen(
                         .background(if (on) Amber else Bg)
                         .border(1.dp, if (on) Amber else Edge, CircleShape)
                         .clickable { onPower(!on) }, contentAlignment = Alignment.Center) {
-                        Text("⏻", color = if (on) Ink else Muted, fontSize = 32.sp,
-                            fontWeight = FontWeight.Bold)
+                        PowerIcon(if (on) Ink else Muted, Modifier.size(34.dp))
                     }
-                    Text(if (on) "belum terhubung" else "mati", color = Muted, fontSize = 12.sp)
+                    Text(when {
+                        !on -> "mati"
+                        vpnState == VamosVpn.State.CONNECTED -> "terhubung"
+                        vpnState == VamosVpn.State.FAILED -> "gagal — ketuk untuk coba lagi"
+                        else -> "menghubungkan…"
+                    }, color = if (on && vpnState == VamosVpn.State.CONNECTED)
+                        OkGreen else Muted, fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold)
                     Row(Modifier.fillMaxWidth()) {
                         Column(Modifier.weight(1f)) {
                             Text("IP keluar", color = Muted, fontSize = 11.sp)
-                            Text("—", color = Ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(if (on) exitIp ?: "—" else "—", color = Ink,
+                                fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                         Column(Modifier.weight(1f)) {
                             Text("Server tujuan", color = Muted, fontSize = 11.sp)
@@ -692,14 +838,14 @@ private fun VpnScreen(
                             .clickable { onServer(name) }
                             .padding(horizontal = 8.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text(flag, fontSize = 16.sp)
+                            if (flag == null) BoltIcon(Amber, Modifier.size(18.dp))
+                            else Text(flag, fontSize = 16.sp)
                             Spacer(Modifier.width(10.dp))
                             Text(name, color = Ink, fontSize = 14.sp,
                                 fontWeight = if (server == name) FontWeight.Bold
                                     else FontWeight.Normal,
                                 modifier = Modifier.weight(1f))
-                            if (server == name) Text("✓", color = Ink,
-                                fontWeight = FontWeight.Black)
+                            if (server == name) CheckIcon(Ink, Modifier.size(16.dp))
                         }
                     }
                 }
@@ -742,15 +888,9 @@ private fun MonitorScreen(
 ) {
     val context = LocalContext.current
     var refreshTick by remember { mutableStateOf(0) }
-    val monitor = remember(refreshTick, accounts.size) {
-        readMonitor(context, activeWebViews = 0, profileCount = accounts.size)
-    }
     var pingMs by remember { mutableStateOf<Long?>(null) }
-    var pingState by remember { mutableStateOf("mengukur…") }
-    var freedNote by remember { mutableStateOf<String?>(null) }
 
     fun measurePing() {
-        pingState = "mengukur…"; pingMs = null
         Thread {
             val result = runCatching {
                 val start = System.nanoTime()
@@ -762,119 +902,90 @@ private fun MonitorScreen(
                 (System.nanoTime() - start) / 1_000_000
             }
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                result.onSuccess { pingMs = it; pingState = "muse.ai terjangkau" }
-                    .onFailure { pingState = "tidak terjangkau" }
+                pingMs = result.getOrNull()
             }
         }.start()
     }
-    LaunchedEffect(Unit) { measurePing() }
-
-    val dayCounts = remember(refreshTick, accounts) {
-        val counts = IntArray(7)
-        val cal = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    LaunchedEffect(Unit) {
+        measurePing()
+        while (true) {
+            kotlinx.coroutines.delay(15_000)
+            refreshTick++
         }
-        val todayStart = cal.timeInMillis
-        accounts.forEach { a ->
-            activityStore.load(a.id).forEach { ts ->
-                val diff = ((todayStart - ts) / (24L * 60 * 60 * 1000)).toInt()
-                val i = when { ts >= todayStart -> 6; diff in 0..5 -> 5 - diff; else -> -1 }
-                if (i in 0..6) counts[i]++
-            }
-        }
-        counts.toList()
     }
-    val dayLabels = remember {
-        val fmt = SimpleDateFormat("EEE", Locale("id", "ID"))
-        (6 downTo 0).map { fmt.format(Date(System.currentTimeMillis() - it * 24L * 3600 * 1000)) }
+    val monitor = remember(refreshTick, accounts.size) {
+        readMonitor(context, activeWebViews = 0, profileCount = accounts.size)
     }
+    @Suppress("UNUSED_EXPRESSION") refreshTick
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Spacer(Modifier.height(10.dp)); Header("Monitor", "${accounts.size} akun") }
         item {
             PanelBox {
-                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Ping muse.ai", color = Muted, fontSize = 11.sp)
-                            Text(pingMs?.let { "$it ms" } ?: "—", color = Ink,
-                                fontSize = 20.sp, fontWeight = FontWeight.Black)
-                            Text(pingState, color = Muted, fontSize = 11.sp)
-                        }
-                        TextButton(onClick = { refreshTick++; measurePing() }) {
-                            Text("Ukur lagi", color = Ink, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    RamBar("RAM aplikasi",
-                        "${monitor.appHeapUsedMb}/${monitor.appHeapMaxMb} MB",
-                        if (monitor.appHeapMaxMb > 0)
-                            monitor.appHeapUsedMb.toFloat() / monitor.appHeapMaxMb else 0f)
-                    RamBar("RAM HP", "${monitor.deviceRamUsedPercent}%",
-                        monitor.deviceRamUsedPercent / 100f)
-                    Button(onClick = {
-                        val before = readMonitor(context, 0, accounts.size).appHeapUsedMb
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ping ${pingMs?.let { "$it ms" } ?: "—"}",
+                        color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f))
+                    Text("RAM ${monitor.appHeapUsedMb}/${monitor.appHeapMaxMb} MB · HP ${monitor.deviceRamUsedPercent}%",
+                        color = Muted, fontSize = 12.sp)
+                    TextButton(onClick = {
                         accounts.forEach { onCloseSession(it) }
-                        System.gc()
-                        val after = readMonitor(context, 0, accounts.size).appHeapUsedMb
-                        freedNote = "Tab ditutup · $before MB → $after MB"
-                        refreshTick++
-                    }, Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Amber, contentColor = Ink)) {
-                        Text("Bebaskan RAM", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    }
-                    freedNote?.let { Text(it, color = Muted, fontSize = 11.sp) }
+                        System.gc(); refreshTick++
+                    }) { Text("Bebaskan", color = Ink, fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold) }
                 }
             }
         }
-        item {
-            PanelBox {
-                Column {
-                    Text("Aktivitas 7 hari", color = Ink, fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(8.dp))
-                    val maxCount = (dayCounts.maxOrNull() ?: 0).coerceAtLeast(1)
-                    Row(Modifier.fillMaxWidth().height(72.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.Bottom) {
-                        dayCounts.forEachIndexed { i, count ->
-                            Column(Modifier.weight(1f),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Bottom) {
-                                Text("$count", color = if (count > 0) Ink else Muted,
-                                    fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                Spacer(Modifier.height(3.dp))
-                                Box(Modifier.fillMaxWidth()
-                                    .height((6 + 38 * count / maxCount).dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(if (i == 6) Amber else Edge))
-                                Spacer(Modifier.height(3.dp))
-                                Text(dayLabels[i], color = Muted, fontSize = 9.sp)
-                            }
-                        }
-                    }
-                }
-            }
+        if (accounts.isEmpty()) item {
+            Text("Belum ada akun.", color = Muted, fontSize = 13.sp)
         }
-        if (accounts.isEmpty()) item { Text("Belum ada akun.", color = Muted, fontSize = 13.sp) }
         items(accounts, key = { it.id }) { a ->
+            val quota = QuotaStore(context).load(a.id)
             PanelBox {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         AvatarBadge(a, 34, 15); Spacer(Modifier.width(9.dp))
                         Column(Modifier.weight(1f)) {
                             Text(a.displayName, color = Ink, fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis)
-                            Text(statusLabel(a, settingsFor(a)) + " · " +
-                                if (a.lastOpenedAtMillis == 0L) "belum dibuka"
-                                else formatTime(a.lastOpenedAtMillis),
+                            Text(statusLabel(a, settingsFor(a)) +
+                                if (quota != null && quota.syncedAtMillis > 0)
+                                    " · kuota ${formatTime(quota.syncedAtMillis)}" else "",
                                 color = Muted, fontSize = 11.sp)
                         }
-                        Text(quotaLabelFor(LocalContext.current, a.id) ?: "Weekly · —",
-                            color = Muted, fontSize = 11.sp)
+                    }
+                    if (quota == null) {
+                        Text("Kuota belum terbaca — buka akun dan login dulu.",
+                            color = Muted, fontSize = 12.sp)
+                    } else {
+                        quota.weeklyRemainingPercent?.let { sisa ->
+                            QuotaBar(sisa)
+                            Text("Weekly · sisa $sisa%" +
+                                (quota.weeklyUsedPercent?.let { " · terpakai $it%" } ?: "") +
+                                if (quota.weeklyResetText.isNotBlank())
+                                    " · reset ${quota.weeklyResetText}" else "",
+                                color = Ink, fontSize = 12.sp)
+                        }
+                        if (quota.additionalUsedPercent != null ||
+                            quota.additionalBalanceTokens != null ||
+                            quota.additionalLeftText.isNotBlank()) {
+                            val sisaPct = quota.additionalRemainingPercent
+                            if (sisaPct != null) QuotaBar(sisaPct)
+                            Text(buildString {
+                                append("Additional")
+                                quota.additionalUsedPercent?.let {
+                                    append(" · terpakai $it%") }
+                                sisaPct?.let { append(" · sisa $it%") }
+                                quota.additionalBalanceTokens?.let {
+                                    append(" · sisa ${formatTokens(it)} token") }
+                                    ?: quota.additionalLeftText.takeIf { it.isNotBlank() }
+                                        ?.let { append(" · sisa $it") }
+                                quota.additionalUsedTokens?.let {
+                                    append(" · terpakai ${formatTokens(it)} token") }
+                            }, color = Ink, fontSize = 12.sp)
+                        }
                     }
                     Row {
                         TextButton(onClick = { onOpen(a) }) {
@@ -893,18 +1004,12 @@ private fun MonitorScreen(
 }
 
 @Composable
-private fun RamBar(label: String, value: String, fraction: Float) {
-    Column {
-        Row {
-            Text(label, color = Muted, fontSize = 11.sp, modifier = Modifier.weight(1f))
-            Text(value, color = Ink, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.height(4.dp))
-        Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp))
-            .background(Bg)) {
-            Box(Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f)).height(6.dp)
-                .clip(RoundedCornerShape(3.dp)).background(Amber))
-        }
+private fun QuotaBar(remainingPercent: Int) {
+    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp))
+        .background(Edge)) {
+        Box(Modifier.fillMaxWidth(remainingPercent.coerceIn(0, 100) / 100f)
+            .height(5.dp).clip(RoundedCornerShape(3.dp))
+            .background(if (remainingPercent <= 0) Danger else Amber))
     }
 }
 
@@ -912,66 +1017,35 @@ private fun RamBar(label: String, value: String, fraction: Float) {
 
 @Composable
 private fun SettingsScreen(
-    accountCount: Int, ownerName: String, onOwnerName: (String) -> Unit,
-    grid: Boolean, onGrid: (Boolean) -> Unit,
-    confirmEmergency: Boolean, onConfirmEmergency: (Boolean) -> Unit,
-    openAfterAdd: Boolean, onOpenAfterAdd: (Boolean) -> Unit,
-    onNetwork: () -> Unit,
+    updateNote: String?, onCheckUpdate: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val version = remember {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull() ?: "—"
+    }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { Spacer(Modifier.height(10.dp)); Header("Atur", "$accountCount akun") }
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { Spacer(Modifier.height(10.dp)); Header("Atur") }
         item {
             PanelBox {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Nama di grup Tim", color = Ink, fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold)
-                    OutlinedTextField(ownerName, onOwnerName,
-                        placeholder = { Text("Nama kamu") }, singleLine = true,
-                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp))
-                    Text("Tampilan akun", color = Ink, fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Chip("Grid", grid) { onGrid(true) }
-                        Chip("Daftar", !grid) { onGrid(false) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("VamosGT", color = Ink, fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text("versi $version", color = Muted, fontSize = 12.sp)
                     }
-                }
-            }
-        }
-        item {
-            PanelBox {
-                Column {
-                    SettingToggle("Konfirmasi emergency disconnect",
-                        confirmEmergency, onConfirmEmergency)
-                    SettingToggle("Buka akun setelah dibuat", openAfterAdd, onOpenAfterAdd)
-                }
-            }
-        }
-        item {
-            PanelBox {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Network & Security", color = Ink, fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    Button(onClick = onNetwork, shape = RoundedCornerShape(10.dp),
+                    Button(onClick = onCheckUpdate, Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = Amber, contentColor = Ink)) {
-                        Text("Buka", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Cek update", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
+                    updateNote?.let { Text(it, color = Muted, fontSize = 12.sp) }
                 }
             }
         }
-        item { Spacer(Modifier.height(8.dp)) }
-    }
-}
-
-@Composable
-private fun SettingToggle(title: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(title, color = Ink, fontSize = 13.sp, modifier = Modifier.weight(1f))
-        Switch(checked, onChecked, colors = SwitchDefaults.colors(
-            checkedThumbColor = Ink, checkedTrackColor = Amber,
-            uncheckedThumbColor = Muted, uncheckedTrackColor = Edge))
     }
 }
 
@@ -1064,12 +1138,10 @@ private fun AccountSheet(
 
 @Composable
 private fun AccountPopup(
-    account: MuseAccount, settings: AccountNetworkSettings,
+    account: MuseAccount, vpnActive: Boolean,
     onDismiss: () -> Unit, onOpen: () -> Unit, onEdit: () -> Unit,
     onReset: () -> Unit, onDelete: () -> Unit,
-    onNetworkChange: (AccountNetworkSettings) -> Unit,
 ) {
-    var showNetwork by remember(account.id) { mutableStateOf(false) }
     AlertDialog(onDismissRequest = onDismiss, containerColor = Card,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1077,7 +1149,7 @@ private fun AccountPopup(
                 Column {
                     Text(account.displayName, color = Ink, fontWeight = FontWeight.Black,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(statusLabel(account, settings), color = Muted, fontSize = 11.sp)
+                    Text(if (vpnActive) "VPN aktif" else "siap", color = Muted, fontSize = 12.sp)
                 }
             }
         },
@@ -1090,12 +1162,6 @@ private fun AccountPopup(
                     else formatTime(account.lastOpenedAtMillis))
                 InfoRow("Dibuat", formatTime(account.createdAtMillis))
                 if (account.taskLabel.isNotBlank()) InfoRow("Tugas", account.taskLabel)
-                InfoRow("Jaringan", networkCardLabel(settings))
-                TextButton(onClick = { showNetwork = !showNetwork }) {
-                    Text(if (showNetwork) "Tutup jaringan" else "Jaringan akun ini",
-                        color = Ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                }
-                if (showNetwork) AccountNetworkSection(settings, onNetworkChange)
                 Row {
                     TextButton(onClick = onEdit) {
                         Text("Avatar / nama", color = Muted, fontSize = 12.sp) }
@@ -1126,70 +1192,47 @@ private fun InfoRow(label: String, value: String) {
     }
 }
 
-private fun networkCardLabel(s: AccountNetworkSettings): String {
-    val lane = s.lane.coerceIn(0, AccountLanes.LANE_COUNT - 1)
-    val where = "lane ${AccountLanes.letterForLane(lane)} " +
-        "127.0.0.1:${AccountLanes.portForLane(lane)}"
-    return when {
-        s.emergencyDisconnected -> "terputus · $where"
-        !s.networkOn -> "mati · $where"
-        else -> when (s.mode.toRoute().name) {
-            "DIRECT" -> "DIRECT · $where"
-            "LOCAL_PROXY" -> "LOCAL_PROXY · $where"
-            "UPSTREAM_PROXY" -> "UPSTREAM_PROXY · $where"
-            else -> "TUNNEL · $where"
-        }
-    }
-}
-
-@Composable
-private fun AccountNetworkSection(
-    settings: AccountNetworkSettings, onChange: (AccountNetworkSettings) -> Unit,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("Direkt" to AccountNetworkMode.NORMAL,
-                "Lokal" to AccountNetworkMode.LOCAL_PROXY,
-                "Upstream" to AccountNetworkMode.PROXY,
-                "Tunnel" to AccountNetworkMode.TUNNEL).forEach { (label, mode) ->
-                Chip(label, settings.mode == mode && settings.networkOn &&
-                    !settings.emergencyDisconnected) {
-                    onChange(settings.copy(mode = mode, networkOn = true,
-                        emergencyDisconnected = false))
-                }
-            }
-        }
-        Text(when (settings.mode) {
-            AccountNetworkMode.NORMAL -> "Koneksi langsung."
-            AccountNetworkMode.LOCAL_PROXY -> "Proxy lokal di perangkat ini."
-            AccountNetworkMode.PROXY -> "Ke proxy upstream milikmu (Atur → Network)."
-            AccountNetworkMode.TUNNEL -> "Tunnel belum dikonfigurasi."
-        }, color = Muted, fontSize = 11.sp)
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            TextButton(onClick = { onChange(settings.copy(networkOn = !settings.networkOn)) }) {
-                Text(if (settings.networkOn) "Matikan" else "Nyalakan",
-                    color = Ink, fontSize = 12.sp)
-            }
-            TextButton(onClick = {
-                onChange(settings.copy(autoReconnect = !settings.autoReconnect)) }) {
-                Text("Auto-reconnect: ${if (settings.autoReconnect) "ON" else "OFF"}",
-                    color = if (settings.autoReconnect) Ink else Muted, fontSize = 12.sp)
-            }
-            if (settings.emergencyDisconnected) {
-                TextButton(onClick = {
-                    onChange(settings.copy(emergencyDisconnected = false,
-                        networkOn = true, mode = AccountNetworkMode.NORMAL))
-                }) { Text("Aktifkan lagi", color = Ink, fontSize = 12.sp) }
-            } else {
-                TextButton(onClick = {
-                    onChange(settings.copy(emergencyDisconnected = true)) }) {
-                    Text("Emergency Disconnect", color = Danger, fontSize = 12.sp)
-                }
-            }
-        }
-    }
-}
-
 private fun formatTime(millis: Long): String =
     SimpleDateFormat("d MMM HH:mm", Locale("id", "ID")).format(Date(millis))
+
+private const val UPDATE_PAGE =
+    "https://trihandono026-glitch.github.io/Vamos-Agent/frontend/download.html"
+
+/** Compare installed version with the download page; open it if newer. */
+private fun checkForUpdate(context: Context, onNote: (String) -> Unit) {
+    onNote("Mengecek…")
+    Thread {
+        val note = runCatching {
+            val installed = context.packageManager
+                .getPackageInfo(context.packageName, 0).versionName ?: "0"
+            val conn = URL(UPDATE_PAGE).openConnection() as HttpURLConnection
+            conn.connectTimeout = 10000; conn.readTimeout = 10000
+            val html = conn.inputStream.bufferedReader().readText()
+            conn.disconnect()
+            val latest = Regex("""VamosGT\s+(\d+\.\d+\.\d+)""")
+                .find(html)?.groupValues?.get(1)
+                ?: return@runCatching "Versi terbaru tidak terbaca. Coba lagi nanti."
+            if (compareVersions(latest, installed) > 0) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(UPDATE_PAGE)))
+                    }
+                }
+                "Update $latest tersedia — halaman download dibuka."
+            } else {
+                "Sudah versi terbaru ($installed)."
+            }
+        }.getOrElse { "Gagal mengecek update. Periksa koneksi." }
+        android.os.Handler(android.os.Looper.getMainLooper()).post { onNote(note) }
+    }.apply { isDaemon = true }.start()
+}
+
+private fun compareVersions(a: String, b: String): Int {
+    val pa = a.split('.').map { it.toIntOrNull() ?: 0 }
+    val pb = b.split('.').map { it.toIntOrNull() ?: 0 }
+    for (i in 0 until maxOf(pa.size, pb.size)) {
+        val d = (pa.getOrElse(i) { 0 }) - (pb.getOrElse(i) { 0 })
+        if (d != 0) return d
+    }
+    return 0
+}

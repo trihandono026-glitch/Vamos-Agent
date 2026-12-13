@@ -21,6 +21,8 @@ data class AccountQuota(
     val additionalUsedPercent: Int? = null,
     val additionalLeftText: String = "",
     val additionalPermanent: Boolean = false,
+    val additionalTotalTokens: Long? = null,
+    val additionalBalanceTokens: Long? = null,
     val syncedAtMillis: Long = 0L,
 ) {
     val weeklyRemainingPercent: Int?
@@ -28,6 +30,11 @@ data class AccountQuota(
 
     val additionalRemainingPercent: Int?
         get() = additionalUsedPercent?.let { (100 - it).coerceIn(0, 100) }
+
+    /** Additional tokens already used, when muse.ai reported numbers. */
+    val additionalUsedTokens: Long?
+        get() = if (additionalTotalTokens != null && additionalBalanceTokens != null)
+            (additionalTotalTokens - additionalBalanceTokens).coerceAtLeast(0) else null
 
     /**
      * Short label for account cards, e.g.
@@ -54,9 +61,12 @@ data class AccountQuota(
             QuotaState.Known(
                 label = it,
                 weeklyRemainingPercent = weeklyRemainingPercent,
+                weeklyUsedPercent = weeklyUsedPercent,
                 weeklyResetText = weeklyResetText,
                 additionalUsedPercent = additionalUsedPercent,
                 additionalLeftText = additionalLeftText,
+                additionalTotalTokens = additionalTotalTokens,
+                additionalBalanceTokens = additionalBalanceTokens,
                 syncedAtMillis = syncedAtMillis,
             )
         } ?: QuotaState.Unavailable
@@ -84,6 +94,12 @@ fun parseAccountQuotaJson(json: String, nowMillis: Long): AccountQuota? =
             additionalUsedPercent = percent("additionalUsedPercent"),
             additionalLeftText = obj.optString("additionalLeftText", "").trim(),
             additionalPermanent = obj.optBoolean("additionalPermanent", false),
+            additionalTotalTokens = if (obj.has("additionalTotalTokens") &&
+                !obj.isNull("additionalTotalTokens"))
+                obj.optLong("additionalTotalTokens").takeIf { it > 0 } else null,
+            additionalBalanceTokens = if (obj.has("additionalBalanceTokens") &&
+                !obj.isNull("additionalBalanceTokens"))
+                obj.optLong("additionalBalanceTokens").takeIf { it >= 0 } else null,
             syncedAtMillis = nowMillis,
         )
     }.getOrNull()?.takeIf {
@@ -115,6 +131,8 @@ class QuotaStore(context: Context) {
             .put("syncedAtMillis", quota.syncedAtMillis)
         quota.weeklyUsedPercent?.let { obj.put("weeklyUsedPercent", it) }
         quota.additionalUsedPercent?.let { obj.put("additionalUsedPercent", it) }
+        quota.additionalTotalTokens?.let { obj.put("additionalTotalTokens", it) }
+        quota.additionalBalanceTokens?.let { obj.put("additionalBalanceTokens", it) }
         prefs.edit().putString(KEY_PREFIX + accountId, obj.toString()).apply()
     }
 
@@ -149,3 +167,16 @@ fun quotaLabelFor(context: Context, accountId: String): String? =
 /** Structured per-account quota state for UI that wants more than a label. */
 fun quotaStateFor(context: Context, accountId: String): QuotaState =
     QuotaStore(context).load(accountId)?.toQuotaState() ?: QuotaState.Unavailable
+
+
+/** 14_000_000 -> "14M", 1_500 -> "1,5K", 900 -> "900". */
+fun formatTokens(n: Long): String = when {
+    n >= 1_000_000 -> trimZero(n / 1_000_000.0) + "M"
+    n >= 1_000 -> trimZero(n / 1_000.0) + "K"
+    else -> n.toString()
+}
+
+private fun trimZero(v: Double): String {
+    val s = String.format(java.util.Locale.US, "%.1f", v)
+    return (if (s.endsWith(".0")) s.dropLast(2) else s).replace('.', ',')
+}
